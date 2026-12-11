@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { config, twilioEnabled, s3Enabled } from './src/config.js';
 import { store, loadSeed, tenantCtx, withTenant, DEMO_TENANT } from './src/store.js';
 import { signup, signin, demoSession, verifyToken, businessName } from './src/auth.js';
-import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer, audit } from './src/orders.js';
+import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer, audit, seedDemoInbox } from './src/orders.js';
 import { readAudio } from './src/transcribe.js';
 import { downloadMedia, validSignature, twiml } from './src/twilio.js';
 import { normalizeText } from './src/parser.js';
@@ -147,6 +147,7 @@ app.post('/api/reset', wrap(async (req, res) => {
   if (!config.allowReset) return res.status(403).json({ error: 'Reset disabled' });
   const demo = req.session.t === DEMO_TENANT;
   await store.reset({ history: demo });
+  if (demo) await seedDemoInbox();
   if (!demo) await store.put('profile', { id: 'business', name: req.session.b, owner: req.session.n, createdAt: new Date().toISOString() });
   res.json({ ok: true });
 }));

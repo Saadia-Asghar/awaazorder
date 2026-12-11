@@ -313,6 +313,21 @@ export async function setStatus(id, state, actor = 'owner') {
   return order;
 }
 
+// ---------- demo inbox: a few incoming sample orders so visitors see the workflow straight away ----------
+export async function seedDemoInbox() {
+  const samples = [
+    ['+923000000101', 'Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy, aur Dalda paanch kilo kal subah bhej do'],
+    ['+923000000105', 'Assalam o alaikum bhai, 2 carton Olpers, 5 packet Shan biryani masala aur 10 kilo cheeni'],
+    ['+923000000109', 'حاجی صاحب، تین درجن لکس صابن، ایک پیٹی کنور نوڈلز اور دو بوتل روح افزا']
+  ];
+  const out = [];
+  for (const [phone, text] of samples) {
+    const o = await createOrder({ phone, source: 'web-text', text });
+    out.push(o.id);
+  }
+  return out;
+}
+
 // ---------- views ----------
 export async function stats() {
   const [orders, products, aliases] = await Promise.all([store.all('orders'), store.all('products'), store.all('aliases')]);
