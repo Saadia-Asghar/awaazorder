@@ -132,7 +132,10 @@ async function route() {
   if (!isPublic && !signedIn) { location.hash = '#/auth/signin'; return; }
   try {
     if (!isPublic && !loggedIn) await enterApp();
+    if (!isPublic && me?.needsSetup && view !== 'start') { location.hash = '#/start'; return; }
+    document.body.classList.toggle('setup', view === 'start');
     if (view === 'home') await renderHome();
+    else if (view === 'start') await renderStart();
     else if (view === 'auth') await renderAuth(arg === 'signup' ? 'signup' : 'signin');
     else if (view === 'order') { setTab('inbox'); await renderOrder(decodeURIComponent(arg)); }
     else if (view === 'new') { setTab('new'); await renderNew(); }
@@ -255,7 +258,7 @@ async function renderAuth(mode) {
         <input type="password" id="fPass" name="password" autocomplete="${up ? 'new-password' : 'current-password'}" required minlength="6" dir="ltr" placeholder="${t('At least 6 characters')}">
         <p class="small" id="authErr" style="color:var(--red);min-height:18px;margin:8px 0 0"></p>
         <button class="btn primary block" id="authBtn" type="submit">${t(up ? 'Create account' : 'Sign in')}</button>
-        ${up ? `<p class="small muted" style="margin:10px 0 0">${t('Your new shop starts with a sample catalog and sample shops you can edit.')}</p>` : ''}
+        ${up ? `<p class="small muted" style="margin:10px 0 0">${t('Next you choose: try your shop with sample data, or start fresh with your own.')}</p>` : ''}
       </form>
       <div class="divider"><span>${t('or')}</span></div>
       <button class="btn block" id="authDemo">${t('Try demo')}</button>
@@ -271,9 +274,51 @@ async function renderAuth(mode) {
     const body = up ? { name: $('#fName').value, business: $('#fBiz').value, login: $('#fLogin').value, password: $('#fPass').value } : { login: $('#fLogin').value, password: $('#fPass').value };
     try {
       const s = await api(`/api/auth/${up ? 'signup' : 'signin'}`, { method: 'POST', body });
-      setToken(s.token); await enterApp(); location.hash = '#/inbox';
+      setToken(s.token); await enterApp(); location.hash = me?.needsSetup ? '#/start' : '#/inbox';
     } catch (err) { $('#authErr').textContent = err.message; $('#authBtn').disabled = false; }
   });
+}
+
+// ---------------- first-time choice: sample data or a fresh shop ----------------
+async function renderStart() {
+  if (me?.demo) { location.hash = '#/inbox'; return; }
+  const first = me?.needsSetup;
+  app.innerHTML = `
+  <div class="start-wrap">
+    <div style="display:flex;justify-content:center">${LOGO(56)}</div>
+    <h1 style="text-align:center;margin:8px 0 2px">${first ? `${t('Welcome')}, ${esc(me?.name || '')}!` : t('Start over')}</h1>
+    <p class="sub" style="text-align:center">${t('How do you want to start')} <b>${esc(me?.business || '')}</b>?</p>
+    ${first ? '' : `<div class="banner warn">${t('This replaces everything in your shop: orders, shops, payments and changes.')}</div>`}
+    <div class="start-grid">
+      <div class="card start-card">
+        <div class="start-ico">🧪</div>
+        <h2>${t('Explore with sample data')}</h2>
+        <p class="small">${t('Your shop is filled with made-up shops, 5 weeks of past orders, 3 orders waiting for approval and reminders, so you can try every feature.')}</p>
+        <ul class="small muted start-list"><li>${t('All data is synthetic and labelled')}</li><li>${t('Only you see it, in your own account')}</li><li>${t('Switch to a fresh shop any time from Today')}</li></ul>
+        <button class="btn primary block" id="useSample">${t('Use sample data')}</button>
+      </div>
+      <div class="card start-card">
+        <div class="start-ico">🏪</div>
+        <h2>${t('Start my real shop')}</h2>
+        <p class="small">${t('Begin clean: no orders and no sample shops. A shop is added automatically the first time you take its order.')}</p>
+        <label class="check small"><input type="checkbox" id="keepCat" checked> ${t('Start with the 40 sample products (edit or delete them in Catalog)')}</label>
+        <button class="btn block" id="useFresh">${t('Start fresh')}</button>
+      </div>
+    </div>
+    <p class="small muted" style="text-align:center;margin-top:14px">${first ? `${t('Just looking around?')} <a href="#" id="toDemo">${t('Open the shared demo shop instead')}</a>` : `<a href="#/today">${t('← Back to Today')}</a>`}</p>
+  </div>`;
+  const go = async (mode, btn) => {
+    if (!first && !await confirmDialog(t('Start over?'), `<p>${t('This replaces everything in your shop: orders, shops, payments and changes.')}</p>`, t('Yes, start over'))) return;
+    $$('.start-card button').forEach(b => b.disabled = true); btn.textContent = t('Setting up your shop…');
+    try {
+      await api('/api/setup', { method: 'POST', body: { mode, keepCatalog: $('#keepCat').checked } });
+      await enterApp(); toast(t(mode === 'sample' ? 'Sample data loaded' : 'Your shop is ready'));
+      location.hash = mode === 'fresh' && !$('#keepCat')?.checked ? '#/catalog' : mode === 'fresh' ? '#/new' : '#/inbox';
+    } catch (e) { toast(e.message, 4000); $$('.start-card button').forEach(b => b.disabled = false); }
+  };
+  $('#useSample').addEventListener('click', e => go('sample', e.target));
+  $('#useFresh').addEventListener('click', e => go('fresh', e.target));
+  $('#toDemo')?.addEventListener('click', async e => { e.preventDefault(); endSession(); await startDemo(); });
 }
 
 // ---------------- inbox ----------------
@@ -768,6 +813,7 @@ async function renderToday() {
     <div class="card small" style="margin-top:12px">${t('Signed in as')} <b>${esc(me?.name || '')}</b> · ${esc(me?.business || '')}</div>
     <div class="row" style="margin-top:12px">
       <button class="btn small no-print" id="logout">${t('Logout')}</button>
+      ${!me?.demo ? `<a class="btn small no-print" href="#/start">${t(me?.setup === 'sample' ? 'Switch to a fresh shop' : 'Start over / sample data')}</a>` : ''}
       ${cfg.allowReset ? `<button class="btn danger small no-print" id="reset">${t('Reset data')}</button>` : ''}
     </div>
     <p class="small muted" dir="ltr">AWS region ${esc(cfg.region)} · store ${esc(cfg.store)} · synthetic data</p>`;

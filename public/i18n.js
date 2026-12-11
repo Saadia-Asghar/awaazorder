@@ -1,5 +1,19 @@
 // Urdu / English strings for the dashboard. Keys are the English text.
 export const UR = {
+  // first-time setup choice
+  'Next you choose: try your shop with sample data, or start fresh with your own.': 'اس کے بعد آپ چنیں گے: نمونہ ڈیٹا کے ساتھ آزمائیں یا اپنی دکان نئے سرے سے شروع کریں۔',
+  'Welcome': 'خوش آمدید', 'Start over': 'دوبارہ شروع کریں', 'How do you want to start': 'آپ کیسے شروع کرنا چاہتے ہیں',
+  'This replaces everything in your shop: orders, shops, payments and changes.': 'اس سے آپ کی دکان کا سارا ڈیٹا بدل جائے گا: آرڈرز، دکانیں، ادائیگیاں اور تبدیلیاں۔',
+  'Explore with sample data': 'نمونہ ڈیٹا کے ساتھ دیکھیں',
+  'Your shop is filled with made-up shops, 5 weeks of past orders, 3 orders waiting for approval and reminders, so you can try every feature.': 'آپ کی دکان میں فرضی دکانیں، 5 ہفتوں کے پرانے آرڈر، منظوری کے منتظر 3 آرڈر اور یاد دہانیاں ڈال دی جائیں گی تاکہ آپ ہر فیچر آزما سکیں۔',
+  'All data is synthetic and labelled': 'سارا ڈیٹا فرضی ہے اور اس پر لیبل ہے', 'Only you see it, in your own account': 'یہ صرف آپ کے اکاؤنٹ میں نظر آئے گا', 'Switch to a fresh shop any time from Today': '"آج" سے کبھی بھی نئی دکان پر جا سکتے ہیں',
+  'Use sample data': 'نمونہ ڈیٹا استعمال کریں', 'Start my real shop': 'اپنی اصل دکان شروع کریں',
+  'Begin clean: no orders and no sample shops. A shop is added automatically the first time you take its order.': 'صاف شروعات: نہ کوئی آرڈر، نہ نمونہ دکانیں۔ کسی دکان کا پہلا آرڈر لیتے ہی وہ خود شامل ہو جائے گی۔',
+  'Start with the 40 sample products (edit or delete them in Catalog)': '40 نمونہ پروڈکٹس کے ساتھ شروع کریں (کیٹلاگ میں بدل یا حذف کر سکتے ہیں)',
+  'Start fresh': 'نئے سرے سے شروع کریں', 'Just looking around?': 'صرف دیکھ رہے ہیں؟', 'Open the shared demo shop instead': 'مشترکہ ڈیمو دکان کھولیں', '← Back to Today': '← واپس "آج" پر',
+  'Start over?': 'دوبارہ شروع کریں؟', 'Yes, start over': 'جی، دوبارہ شروع کریں', 'Setting up your shop…': 'آپ کی دکان تیار ہو رہی ہے…',
+  'Sample data loaded': 'نمونہ ڈیٹا لوڈ ہو گیا', 'Your shop is ready': 'آپ کی دکان تیار ہے', 'Switch to a fresh shop': 'نئی دکان پر جائیں', 'Start over / sample data': 'دوبارہ شروع / نمونہ ڈیٹا',
+
   // whatsapp + catalog editing
   'Send on WhatsApp': 'واٹس ایپ پر بھیجیں', 'Chat on WhatsApp': 'واٹس ایپ پر بات کریں', 'Open WhatsApp': 'واٹس ایپ کھولیں', 'Open in WhatsApp': 'واٹس ایپ میں کھولیں', 'Close': 'بند کریں',
   'Your browser blocked the new tab. Tap the button to open WhatsApp.': 'براؤزر نے نیا ٹیب روک دیا۔ واٹس ایپ کھولنے کے لیے بٹن دبائیں۔',
