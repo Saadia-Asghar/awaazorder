@@ -85,7 +85,7 @@ const stateLabel = st => t(STATE_KEYS[st] || st);
 const stateChip = st => `<span class="state ${st}">${esc(stateLabel(st))}</span>`;
 const srcIcon = src => src === 'whatsapp'
   ? '<span class="src" title="WhatsApp"><svg viewBox="0 0 24 24" fill="#25d366"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>WhatsApp</span>'
-  : src === 'web-audio' ? `<span class="src">🎙 ${t('Web voice')}</span>` : `<span class="src">⌨ ${t('Typed')}</span>`;
+  : src === 'web-audio' ? `<span class="src"><i class="icon-microphone" aria-hidden="true"></i> ${t('Web voice')}</span>` : `<span class="src"><i class="icon-pencil" aria-hidden="true"></i> ${t('Typed')}</span>`;
 
 // WhatsApp click-to-chat: opens the owner's own WhatsApp (app on phone, WhatsApp Web on computer) with the message typed in.
 const waLink = (phone, text = '') => `https://wa.me/${String(phone || '').replace(/\D/g, '')}${text ? '?text=' + encodeURIComponent(text) : ''}`;
@@ -100,7 +100,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 async function loadRefs() {
   [products, retailers, me] = await Promise.all([api('/api/products'), api('/api/retailers'), api('/api/me')]);
   productById = Object.fromEntries(products.map(p => [p.id, p]));
-  $('#bizName').textContent = me.business + (me.demo ? ` · ${t('Demo shop')}` : '');
+  $('#bizName').textContent = me.business + (me.demo ? `, ${t('Demo shop')}` : '');
   const m = (on, label, title) => `<span class="mode ${on ? 'on' : ''}" title="${esc(title)}">${label}${on ? '' : ' off'}</span>`;
   $('#modes').innerHTML = (cfg.transcribe ? m(true, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) : m(Boolean(SR), 'Speech', 'Speech-to-text in Chrome (ur-PK / hi-IN)'))
     + m(cfg.s3, 'S3', 'Voice notes stored in Amazon S3') + (cfg.runtime === 'lambda' ? m(true, 'Lambda', 'Running on AWS Lambda') : '') + m(cfg.bedrock, 'Bedrock', cfg.bedrockModel || 'Bedrock off: rule parser')
@@ -187,57 +187,48 @@ function showSplash() {
 async function renderHome() {
   const live = cfg.runtime === 'lambda';
   const signedIn = Boolean(getToken());
+  const feats = [['icon-microphone', 'Voice note to order'], ['icon-bulb', 'Remembers'], ['icon-check', 'Owner approval'], ['icon-refresh', 'Reorder reminders'], ['icon-wallet', 'Udhaar collection'], ['icon-docs', 'Pick list & challan']];
   app.innerHTML = `
   <section class="hero">
     <div class="hero-text">
-      <span class="pill">AWSome Build Hackathon 1.0 · Karobar, Redefined</span>
       <h1 class="hero-title">${t('Customers keep sending voice notes.')}<br><span>${t('The order builds itself.')}</span></h1>
-      <p class="hero-sub">${t('Awaaz Order turns the Urdu and Punjabi WhatsApp voice notes that kiryana shops send their wholesaler into checked, priced orders. The owner approves each one with a single tap.')}</p>
+      <p class="hero-sub">${t('Voice notes become priced orders you approve in one tap.')}</p>
       <div class="row">
-        ${signedIn ? `<a class="btn primary" href="#/inbox">${t('Inbox')} →</a>` : `<button class="btn primary" id="demoBtn">${t('Try the demo (no sign-up)')}</button>
+        ${signedIn ? `<a class="btn primary" href="#/inbox">${t('Inbox')} <i class="icon-arrow-right" aria-hidden="true"></i></a>` : `<button class="btn primary" id="demoBtn">${t('Try the demo (no sign-up)')}</button>
         <a class="btn" href="#/auth/signin">${t('Sign in / Sign up')}</a>`}
       </div>
-      <p class="small muted" style="margin-top:12px">${t('For small wholesalers serving 50–300 kiryana shops. Retailers install nothing.')}</p>
     </div>
     <div class="hero-demo" aria-hidden="true">
-      <div class="wa"><div class="wa-head">Shabbir General Store · voice note 0:24</div>
-        <div class="wa-bubble in" dir="ltr">🎙 “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
-      <div class="demo-arrow">↓ Awaaz Order</div>
+      <div class="wa"><div class="wa-head">Shabbir General Store, voice note 0:24</div>
+        <div class="wa-bubble in" dir="ltr"><i class="icon-microphone"></i> “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
+      <div class="demo-arrow"><i class="icon-arrow-down"></i> Awaaz Order</div>
       <div class="card" style="margin:0" dir="ltr">
-        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti · 24 pack</b></div>
-        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti · 12 pack</b></div>
-        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan · 36 pc</b></div>
-        <div class="spread" style="margin-top:10px"><span class="muted small">Total</span><b>Rs 52,380</b></div>
-        <div class="btn primary block" style="margin-top:10px;pointer-events:none">Approve &amp; send ✓</div>
+        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti <small>24 pack</small></b></div>
+        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti <small>12 pack</small></b></div>
+        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan <small>36 pc</small></b></div>
+        <div class="spread" style="margin-top:12px"><span class="muted small">Total</span><b>Rs 52,380</b></div>
+        <div class="btn primary block" style="margin-top:12px;pointer-events:none">Approve &amp; send <i class="icon-check"></i></div>
       </div>
     </div>
   </section>
   <section id="how">
     <h2 class="sec-title">${t('How it works')}</h2>
     <div class="steps">
-      <div class="step"><b>1</b><h3>${t('A voice note arrives')}</h3><p>${t('The shop sends its usual WhatsApp voice note, with no app to install. The audio is kept on Amazon S3 as proof.')}</p></div>
-      <div class="step"><b>2</b><h3>${t('The order is built')}</h3><p>${t('Speech becomes text and Amazon Bedrock matches it to your own catalog. Peti, darjan, dabba and “paanch kilo” are converted, priced and checked against stock.')}</p></div>
-      <div class="step"><b>3</b><h3>${t('You approve')}</h3><p>${t('Green lines are certain, yellow ones need a check. You see the exact message before it is sent; nothing goes out without your tap.')}</p></div>
+      <div class="step"><b>1</b><h3>${t('A voice note arrives')}</h3><p>${t('The shop sends a normal WhatsApp voice note.')}</p></div>
+      <div class="step"><b>2</b><h3>${t('The order is built')}</h3><p>${t('Speech becomes text, then matches your catalog and prices.')}</p></div>
+      <div class="step"><b>3</b><h3>${t('You approve')}</h3><p>${t('Green lines are sure, yellow need a check. Nothing sends without you.')}</p></div>
     </div>
   </section>
   <section>
     <h2 class="sec-title">${t('What you get')}</h2>
-    <div class="features">
-      <div class="feature"><span>🎙</span><h3>${t('Voice note → order')}</h3><p>${t('Urdu, Punjabi, Roman Urdu and bazaar words like “Surf bara” and “laal wali chai”.')}</p></div>
-      <div class="feature"><span>🧠</span><h3>${t('Remembers')}</h3><p>${t('Every correction teaches it the shop’s own words for products.')}</p></div>
-      <div class="feature"><span>✅</span><h3>${t('Owner approval')}</h3><p>${t('No message, reminder or stock change happens without your OK, and every step is logged.')}</p></div>
-      <div class="feature"><span>🔁</span><h3>${t('Reorder reminders')}</h3><p>${t('Learns each shop’s rhythm: “every 8 days, last order 11 days ago”.')}</p></div>
-      <div class="feature"><span>💰</span><h3>${t('Udhaar collection')}</h3><p>${t('Balances, polite reminders and payments by cash, JazzCash or Easypaisa.')}</p></div>
-      <div class="feature"><span>📦</span><h3>${t('Pick list & challan')}</h3><p>${t('One pick list per route for the godown and a printable challan per shop.')}</p></div>
-    </div>
+    <div class="features">${feats.map(([ic, k]) => `<div class="feature"><i class="${ic}" aria-hidden="true"></i><h3>${t(k)}</h3></div>`).join('')}</div>
   </section>
   <section class="aws-strip" dir="ltr">
     <b>${t(live ? 'Live on AWS' : 'Built on AWS')}</b>
     <span>AWS Lambda</span><span>Amazon Bedrock</span><span>DynamoDB</span><span>Amazon S3</span><span>CloudFormation</span><span>IAM</span>
   </section>
-  <p class="small muted" style="text-align:center;margin:18px 0 8px">${t('All shops, prices and orders in the demo are SYNTHETIC.')} · <a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>
-  ${signedIn ? '' : `<div class="row" style="justify-content:center;margin-bottom:28px"><button class="btn primary" id="demoBtn2">${t('Try demo')}</button><a class="btn" href="#/auth/signup">${t('Sign up')}</a></div>`}`;
-  for (const id of ['#demoBtn', '#demoBtn2']) $(id)?.addEventListener('click', async e => { e.target.disabled = true; try { await startDemo(); } catch (err) { toast(err.message); e.target.disabled = false; } });
+  <p class="foot-note"><span>${t('All shops, prices and orders in the demo are SYNTHETIC.')}</span><span>AWSome Build Hackathon 1.0, Karobar, Redefined</span><a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>`;
+  for (const id of ['#demoBtn']) $(id)?.addEventListener('click', async e => { e.target.disabled = true; try { await startDemo(); } catch (err) { toast(err.message); e.target.disabled = false; } });
 }
 
 // ---------------- public: sign in / sign up ----------------
@@ -403,7 +394,7 @@ function lineHtml(l) {
     </div>`;
 }
 const calcHtml = pv => pv.productId ? `<span>= <b>${pv.qtyBase}</b> ${esc(pv.baseUnit || '')}${pv.cartonSize > 1 ? ` (carton = ${pv.cartonSize})` : ''}</span><span>${rs(pv.price)} × ${pv.qtyBase} = <b>${rs(pv.lineTotal)}</b></span>` : `<span>${t('Choose a product')}</span>`;
-const stockHtml = pv => pv.shortfall ? `<div class="stockwarn">⚠ ${t('Only')} ${pv.available} ${esc(pv.baseUnit)} ${t('in stock.')}
+const stockHtml = pv => pv.shortfall ? `<div class="stockwarn"><i class="icon-exclamation" aria-hidden="true"></i> ${t('Only')} ${pv.available} ${esc(pv.baseUnit)} ${t('in stock.')}
   <button class="chip" data-act="reduce" data-n="${pv.available}">${t('Make it')} ${pv.available}</button>
   ${pv.substitute ? `<button class="chip" data-act="sub" data-pid="${pv.substitute.productId}">${t('Swap for')} ${esc(pv.substitute.name)}</button>` : ''}</div>` : '';
 function reviewHtml() {
@@ -563,9 +554,9 @@ async function renderNew() {
       <label class="field" for="who">${t('Who is ordering? (sample shop)')}</label>
       <select id="who" dir="ltr">${retailers.map(r => `<option value="${esc(r.phone)}" ${r.shopName.startsWith('Shabbir') ? 'selected' : ''}>${esc(r.shopName)} · ${esc(r.route)}</option>`).join('')}</select>
       <div class="tabs2" style="margin-top:14px">
-        <button class="chip active" data-mode="voice">🎙 ${t('Voice note')}</button>
-        <button class="chip" data-mode="text">⌨ ${t('Type it')}</button>
-        <button class="chip" data-mode="file">📁 ${t('Audio file')}</button>
+        <button class="chip active" data-mode="voice"><i class="icon-microphone" aria-hidden="true"></i> ${t('Voice note')}</button>
+        <button class="chip" data-mode="text"><i class="icon-pencil" aria-hidden="true"></i> ${t('Type it')}</button>
+        <button class="chip" data-mode="file"><i class="icon-folder" aria-hidden="true"></i> ${t('Audio file')}</button>
       </div>
       <div id="modeBody"></div>
     </div>
@@ -617,7 +608,7 @@ async function renderNew() {
     text: () => {
       body.innerHTML = `<label class="field" for="otext">${t('Order (Roman Urdu, Urdu, Hindi or English)')}</label>
         <textarea id="otext" dir="auto" placeholder="do peti tapal danedar, teen darjan lifebuoy…"></textarea>
-        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">${t('🎤 Speak to type')}</button></div>` : ''}
+        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">${t('Speak to type')}</button></div>` : ''}
         <p class="small muted">${t('Samples:')}</p>
         <div class="row">${SAMPLES.map((s, i) => `<button class="chip sample" data-s="${i}" dir="auto">${esc(s.slice(0, 60))}…</button>`).join('')}</div>
         <button class="btn primary block" id="sendText" style="margin-top:12px">${t('Send order →')}</button>`;
@@ -625,7 +616,7 @@ async function renderNew() {
       body.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) $('#otext').value = SAMPLES[b.dataset.s]; });
       let dictT = null;
       $('#dictBtn')?.addEventListener('click', () => {
-        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = t('🎤 Speak to type'); return; }
+        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = t('Speak to type'); return; }
         const before = $('#otext').value ? $('#otext').value + ' ' : '';
         dictT = startDictation($('#dictLang').value, all => ($('#otext').value = before + all));
         if (dictT) $('#dictBtn').textContent = t('⏹ Stop');
@@ -854,7 +845,7 @@ async function renderRetailer(phone) {
     <h2>${t('Orders')} (${d.orders.length})</h2>
     ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} ${t('items')}${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || `<p class="muted">${t('No orders yet.')}</p>`}
     <h2>${t('WhatsApp messages')}</h2>
-    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? '🎙 ' + t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.sid ? ' · ' + t('Sent via WhatsApp') : m.direction === 'out' ? ' · ' + t('via WhatsApp button') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
+    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.sid ? ' · ' + t('Sent via WhatsApp') : m.direction === 'out' ? ' · ' + t('via WhatsApp button') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
   $('#payR').addEventListener('click', async () => { if (await paymentDialog(r.phone, r.shopName, r.udhaarBalance)) renderRetailer(phone); });
   $('#saveR').addEventListener('click', async () => {
     await api(`/api/retailers/${encodeURIComponent(phone)}`, { method: 'PATCH', body: { shopName: $('#rName').value, owner: $('#rOwner').value, route: $('#rRoute').value } });
@@ -950,6 +941,7 @@ async function renderGrowth() {
 
 // ---------------- boot ----------------
 initTips();
+$('#navLogout').addEventListener('click', e => { e.preventDefault(); logout(); });
 $('#brandLogo').innerHTML = LOGO(34);
 $('#langBtn').addEventListener('click', () => { setLang(lang === 'ur' ? 'en' : 'ur'); route(); });
 $('#demoBar button').addEventListener('click', () => { logout(); location.hash = '#/auth/signup'; });
