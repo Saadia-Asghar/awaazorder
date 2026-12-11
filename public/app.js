@@ -19,27 +19,19 @@ const SAMPLES = [
 ];
 
 let cfg = {}, products = [], retailers = [], productById = {};
-let pollTimer = null, currentView = null;
+let pollTimer = null, currentView = null, loggedIn = false;
 
 const getPin = () => { try { return localStorage.getItem('awaazPin') || ''; } catch { return api._pin || ''; } };
 const setPin = v => { api._pin = v; try { localStorage.setItem('awaazPin', v); } catch {} };
-function askPin() {
-  if (!askPin._p) askPin._p = askPinOnce().finally(() => setTimeout(() => (askPin._p = null), 0));
-  return askPin._p;
-}
-async function askPinOnce() {
-  const ok = await confirmDialog('Owner PIN', '<p class="small">Yeh dashboard sirf owner ke liye hai. PIN darj karein.</p><input type="password" id="pinIn" inputmode="numeric" autocomplete="current-password">', 'Unlock');
-  if (!ok) return false;
-  setPin($('#pinIn').value.trim());
-  return true;
-}
 async function api(path, opts = {}, retried = false) {
   const init = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(getPin() ? { 'X-Owner-Pin': getPin() } : {}), ...(opts.headers || {}) } };
   if (init.body && typeof init.body === 'object' && !(init.body instanceof FormData)) init.body = JSON.stringify(init.body);
   const res = await fetch(path, init);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data.pinRequired && !retried) {
-    if (await askPin()) return api(path, opts, true);
+  if (res.status === 401 && data.pinRequired) {
+    setPin(''); loggedIn = false;
+    if (!['home', 'login'].includes(currentView)) location.hash = '#/login';
+    throw new Error('Please log in');
   }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
@@ -81,11 +73,18 @@ async function refreshProducts() { products = await api('/api/products'); produc
 function setTab(tab) { $$('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab)); }
 async function route() {
   clearInterval(pollTimer); pollTimer = null;
-  const [, view, arg] = (location.hash || '#/inbox').split('/');
+  const needLogin = cfg.pinRequired && !getPin();
+  const [, view, arg] = (location.hash || (needLogin ? '#/home' : '#/inbox')).split('/');
   currentView = view;
   window.scrollTo(0, 0);
+  const isPublic = view === 'home' || view === 'login';
+  document.body.classList.toggle('public', isPublic);
+  if (!isPublic && needLogin) { location.hash = '#/login'; return; }
+  if (!isPublic && !loggedIn) await enterApp();
   try {
-    if (view === 'order') { setTab('inbox'); await renderOrder(decodeURIComponent(arg)); }
+    if (view === 'home') { await renderHome(); }
+    else if (view === 'login') { await renderLogin(); }
+    else if (view === 'order') { setTab('inbox'); await renderOrder(decodeURIComponent(arg)); }
     else if (view === 'new') { setTab('new'); await renderNew(); }
     else if (view === 'picklist') { setTab('picklist'); await renderPicklist(arg ? decodeURIComponent(arg) : ''); }
     else if (view === 'catalog') { setTab('catalog'); await renderCatalog(); }
@@ -579,8 +578,12 @@ async function renderToday() {
       <tbody>${rets.sort((a, b) => b.udhaarBalance - a.udhaarBalance).map(r => `<tr><td><a href="#/retailer/${encodeURIComponent(r.phone)}">${esc(r.shopName)}</a>${r.isNew ? ' <span class="state needs_review">new</span>' : ''}</td><td>${esc(r.route)}</td><td class="num">${rs(r.udhaarBalance)}</td></tr>`).join('')}</tbody></table></div>
     <h2>Recent activity</h2>
     <div class="card"><ul class="timeline">${auditRows.slice(0, 15).map(a => `<li><a href="#/order/${encodeURIComponent(a.orderId)}">${esc(a.orderId)}</a> · <b>${esc(STATE_LABEL[a.state] || a.state)}</b> · ${esc(a.actor)} · ${ago(a.at)}</li>`).join('') || '<li>Nothing yet</li>'}</ul></div>
-    ${cfg.allowReset ? '<button class="btn danger small no-print" id="reset" style="margin-top:12px">Reset demo data</button>' : ''}
+    <div class="row" style="margin-top:12px">
+      ${cfg.pinRequired ? '<button class="btn small no-print" id="logout">Logout</button>' : ''}
+      ${cfg.allowReset ? '<button class="btn danger small no-print" id="reset">Reset demo data</button>' : ''}
+    </div>
     <p class="small muted">AWS region ${esc(cfg.region)} · store ${esc(cfg.store)} · all data synthetic.</p>`;
+  $('#logout')?.addEventListener('click', logout);
   $('#reset')?.addEventListener('click', async () => {
     if (!(await confirmDialog('Reset demo data?', '<p>All orders, learned nicknames and stock changes go back to the seed data. This cannot be undone.</p>', 'Reset'))) return;
     await api('/api/reset', { method: 'POST' }); await loadRefs(); toast('Demo reset'); renderToday();
@@ -696,10 +699,107 @@ async function renderGrowth() {
   $$('[data-pay]').forEach(b => b.addEventListener('click', async () => { const x = g.udhaar[b.dataset.pay]; if (await paymentDialog(x.phone, x.shopName, x.balance)) renderGrowth(); }));
 }
 
+// ---------------- public home & login ----------------
+async function renderHome() {
+  const live = cfg.runtime === 'lambda';
+  app.innerHTML = `
+  <section class="hero">
+    <div class="hero-text">
+      <span class="pill">AWSome Build Hackathon 1.0 · Karobar, Redefined</span>
+      <h1 class="hero-title">Customer waise hi voice note bhejein.<br><span>Order khud ban jaye ga.</span></h1>
+      <p class="hero-sub">Awaaz Order turns the Urdu and Punjabi WhatsApp voice notes that kiryana shops send their wholesaler into checked, priced orders. The owner approves each one with a single tap.</p>
+      <div class="row">
+        <a class="btn primary" href="#/login">Owner login →</a>
+        <a class="btn" href="#how">Kaise kaam karta hai</a>
+      </div>
+      <p class="small muted" style="margin-top:12px">For small wholesalers serving 50–300 kiryana shops. Retailers install nothing.</p>
+    </div>
+    <div class="hero-demo" aria-hidden="true">
+      <div class="wa"><div class="wa-head">Shabbir General Store · voice note 0:24</div>
+        <div class="wa-bubble" style="margin-left:0;margin-right:auto;background:#fff">🎙 “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
+      <div class="demo-arrow">↓ Awaaz Order</div>
+      <div class="card" style="margin:0">
+        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti · 24 pack</b></div>
+        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti · 12 pack</b></div>
+        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan · 36 pc</b></div>
+        <div class="spread" style="margin-top:10px"><span class="muted small">Kul</span><b>Rs 52,380</b></div>
+        <div class="btn primary block" style="margin-top:10px;pointer-events:none">Approve &amp; send ✓</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2 class="sec-title">Kaise kaam karta hai</h2>
+    <div class="steps">
+      <div class="step"><b>1</b><h3>Voice note aata hai</h3><p>The shop sends its usual WhatsApp voice note, with no app to install. The audio is stored on Amazon S3 as proof.</p></div>
+      <div class="step"><b>2</b><h3>Order ban jata hai</h3><p>Speech becomes text, then Amazon Bedrock matches it to <i>your</i> catalog. Peti, darjan, dabba and “paanch kilo” are converted, priced and checked against stock.</p></div>
+      <div class="step"><b>3</b><h3>Aap approve karte hain</h3><p>Lines are green when sure and yellow to check. You see the exact Roman Urdu message before it is sent, and nothing goes out without your tap.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="sec-title">Kya kya milta hai</h2>
+    <div class="features">
+      <div class="feature"><span>🎙</span><h3>Voice note → order</h3><p>Urdu, Punjabi, Roman Urdu and bazaar slang such as “Surf bara” and “laal wali chai”.</p></div>
+      <div class="feature"><span>🧠</span><h3>Yaad rakhta hai</h3><p>Every correction teaches it a shop's own nicknames for products.</p></div>
+      <div class="feature"><span>✅</span><h3>Owner approval</h3><p>No message, reminder or stock change happens without your approval, and every step is logged.</p></div>
+      <div class="feature"><span>🔁</span><h3>Reorder reminders</h3><p>Learns each shop's rhythm: “har 8 din, aakhri order 11 din pehle”.</p></div>
+      <div class="feature"><span>💰</span><h3>Udhaar wasooli</h3><p>Balances, polite reminders, and payments by cash, JazzCash or Easypaisa.</p></div>
+      <div class="feature"><span>📦</span><h3>Pick list &amp; challan</h3><p>One pick list per route for the godown, and a printable challan per shop.</p></div>
+    </div>
+  </section>
+
+  <section class="aws-strip">
+    <b>${live ? 'Live on AWS' : 'Built on AWS'}</b>
+    <span>AWS Lambda</span><span>Amazon Bedrock</span><span>DynamoDB</span><span>Amazon S3</span><span>CloudFormation</span><span>IAM</span>
+  </section>
+  <p class="small muted" style="text-align:center;margin:18px 0 8px">All shops, prices and orders in this demo are SYNTHETIC. · <a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>
+  <div style="text-align:center;margin-bottom:24px"><a class="btn primary" href="#/login">Owner login →</a></div>`;
+}
+
+async function renderLogin() {
+  if (!cfg.pinRequired) { await enterApp(); location.hash = '#/inbox'; return; }
+  if (getPin()) { location.hash = '#/inbox'; return; }
+  app.innerHTML = `
+  <div class="login-wrap">
+    <form class="card login-card" id="loginForm" autocomplete="on">
+      <div class="login-logo"><svg viewBox="0 0 32 32"><path d="M7 13v6M11.5 10v12M16 7v18M20.5 11v10M25 14v4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></div>
+      <h1 style="text-align:center;margin:6px 0 2px">Owner login</h1>
+      <p class="sub" style="text-align:center">${esc(cfg.business?.name || 'Awaaz Order')}</p>
+      <input type="text" name="username" value="owner" autocomplete="username" hidden>
+      <label class="field" for="pinField">PIN</label>
+      <input type="password" id="pinField" name="password" inputmode="numeric" autocomplete="current-password" placeholder="••••••" required minlength="4" style="font-size:22px;letter-spacing:6px;text-align:center">
+      <p class="small" id="loginErr" style="color:var(--red);min-height:18px;margin:8px 0 0"></p>
+      <button class="btn primary block" id="loginBtn" type="submit" style="margin-top:8px">Login</button>
+      <p class="small muted" style="text-align:center;margin:14px 0 0"><a href="#/home">← Home</a></p>
+    </form>
+  </div>`;
+  $('#pinField').focus();
+  $('#loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pin = $('#pinField').value.trim();
+    $('#loginBtn').disabled = true; $('#loginErr').textContent = '';
+    const res = await fetch('/api/stats', { headers: { 'X-Owner-Pin': pin } }).catch(() => null);
+    if (res && res.ok) { setPin(pin); await enterApp(); location.hash = '#/inbox'; }
+    else { $('#loginErr').textContent = res && res.status === 401 ? 'PIN galat hai. Dobara koshish karein.' : 'Server se rabta nahi ho saka.'; $('#loginBtn').disabled = false; $('#pinField').select(); }
+  });
+}
+
 // ---------------- boot ----------------
+let badgeTimers = [];
+async function enterApp() {
+  await loadRefs();
+  loggedIn = true;
+  badgeTimers.forEach(clearInterval);
+  updateBadge(); updateGrowthBadge();
+  badgeTimers = [setInterval(updateBadge, 5000), setInterval(updateGrowthBadge, 30000)];
+}
+function logout() {
+  setPin(''); loggedIn = false; badgeTimers.forEach(clearInterval); badgeTimers = [];
+  location.hash = '#/home';
+}
 (async () => {
-  try { await loadRefs(); } catch (e) { app.innerHTML = `<div class="banner err">Server not reachable: ${esc(e.message)}</div>`; return; }
-  updateBadge(); setInterval(updateBadge, 5000);
-  updateGrowthBadge(); setInterval(updateGrowthBadge, 30000);
+  try { cfg = await api('/api/config'); $('#bizName').textContent = cfg.business?.name || ''; }
+  catch (e) { app.innerHTML = `<div class="banner err">Server not reachable: ${esc(e.message)}</div>`; return; }
   route();
 })();
