@@ -71,7 +71,8 @@ async function loadRefs() {
   productById = Object.fromEntries(products.map(p => [p.id, p]));
   $('#bizName').textContent = cfg.business?.name || '';
   const m = (on, label, title) => `<span class="mode ${on ? 'on' : ''}" title="${esc(title)}">${on ? '●' : '○'} ${label}</span>`;
-  $('#modes').innerHTML = m(cfg.transcribe, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) + m(cfg.bedrock, 'Bedrock', cfg.bedrockModel || 'Bedrock off: rule parser')
+  $('#modes').innerHTML = (cfg.transcribe ? m(true, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) : m(Boolean(SR), 'Browser STT', 'Speech-to-text in Chrome (ur-PK / hi-IN)'))
+    + m(cfg.s3, 'S3', 'Voice notes stored in Amazon S3') + (cfg.runtime === 'lambda' ? m(true, 'Lambda', 'Running on AWS Lambda') : '') + m(cfg.bedrock, 'Bedrock', cfg.bedrockModel || 'Bedrock off: rule parser')
     + m(cfg.store === 'dynamo', 'DynamoDB', `store: ${cfg.store}`) + m(cfg.twilio, 'WhatsApp', cfg.twilio ? 'Twilio sandbox connected' : 'Twilio off: messages simulated');
 }
 async function refreshProducts() { products = await api('/api/products'); productById = Object.fromEntries(products.map(p => [p.id, p])); }
@@ -176,7 +177,7 @@ function drawOrder() {
       ${o.audio ? `<div class="audio-box"><audio controls preload="none" src="/api/orders/${encodeURIComponent(o.id)}/audio${getPin() ? '?pin=' + encodeURIComponent(getPin()) : ''}"></audio></div>` : ''}
       ${(o.transcript || o.text) ? `<div class="transcript" id="transcript">${transcriptHtml()}</div>
         ${o.transcript && o.roman && o.transcript !== o.roman && /[ऀ-ॿ؀-ۿ]/.test(o.transcript) ? `<details class="small muted" style="margin-top:6px"><summary>Original transcript</summary>${esc(o.transcript)}</details>` : ''}` : ''}
-      ${o.processing ? `<p class="small muted" style="margin:8px 0 0">${o.processing.transcribeSeconds ? `Transcribe ${esc(o.processing.language)}: ${o.processing.transcribeSeconds}s · ` : ''}Extracted by ${o.processing.extractor === 'bedrock' ? 'Amazon Bedrock' : 'rule parser'}${o.processing.bedrockError ? ' (Bedrock error, fell back)' : ''}</p>` : ''}
+      ${o.processing ? `<p class="small muted" style="margin:8px 0 0">${o.processing.transcribeSeconds ? `Transcribe ${esc(o.processing.language)}: ${o.processing.transcribeSeconds}s · ` : ''}${o.processing.stt === 'browser' ? 'Speech-to-text in browser · ' : ''}Extracted by ${o.processing.extractor === 'bedrock' ? 'Amazon Bedrock' : 'rule parser'}${o.processing.bedrockError ? ' (Bedrock error, fell back)' : ''}</p>` : ''}
       ${editable ? `<details ${!o.lines.length ? 'open' : ''} style="margin-top:10px"><summary class="small"><b>${o.inputType === 'audio' && !o.transcript ? 'Sun kar likhein (type what you hear)' : 'Text theek karein aur dobara parse karein'}</b></summary>
         <textarea id="retype" placeholder="e.g. do peti tapal danedar, teen darjan lifebuoy">${esc(o.text || o.roman || '')}</textarea>
         <button class="btn small" id="reparse" style="margin-top:6px">Parse again</button></details>` : ''}
@@ -351,6 +352,30 @@ async function approveFlow() {
   } catch (e) { toast(e.message, 4000); $('#approve').disabled = false; }
 }
 
+// ---------------- browser speech-to-text (Chrome Web Speech API) ----------------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const STT_LANGS = [['ur-PK', 'Urdu (Pakistan)'], ['hi-IN', 'Hindi / Urdu (bol chaal)'], ['pa-IN', 'Punjabi'], ['en-IN', 'English']];
+function startDictation(lang, onText) {
+  if (!SR) return null;
+  const rec = new SR();
+  rec.lang = lang; rec.continuous = true; rec.interimResults = true;
+  let finalText = '';
+  rec.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalText += e.results[i][0].transcript + ' ';
+      else interim += e.results[i][0].transcript;
+    }
+    onText((finalText + interim).trim(), finalText.trim());
+  };
+  rec.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Speech: ' + e.error); };
+  rec.onend = () => { if (rec._keep) { try { rec.start(); } catch {} } };
+  rec._keep = true;
+  try { rec.start(); } catch { return null; }
+  return { stop: () => { rec._keep = false; rec.stop(); }, text: () => finalText.trim() };
+}
+const langSelect = id => `<select id="${id}" style="max-width:220px">${STT_LANGS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+
 // ---------------- new order (retailer simulator) ----------------
 async function renderNew() {
   retailers = await api('/api/retailers');
@@ -371,11 +396,12 @@ async function renderNew() {
   const body = $('#modeBody');
   const modes = {
     voice: () => {
-      body.innerHTML = `${!cfg.transcribe ? '<div class="banner warn small">Speech-to-text is off. You can still record; on the review screen type what you hear.</div>' : ''}
+      body.innerHTML = `${!cfg.transcribe ? (SR ? `<div class="row small" style="margin-bottom:6px"><span class="muted">Zubaan:</span> ${langSelect('sttLang')}</div><p class="small muted" style="margin:0 0 6px">Speech-to-text runs in this browser while you record; the audio is kept as proof.</p>` : '<div class="banner warn small">This browser has no speech-to-text (use Chrome or Edge). You can still record and type what you hear on the review screen.</div>') : ''}
         <button class="rec" id="rec" aria-label="Record"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         <p class="small muted" style="text-align:center" id="recHint">Dabayein aur bolein — phir dobara dabayein</p>
+        <div class="transcript" id="liveText" hidden></div>
         <div id="recOut"></div>`;
-      let mr, chunks = [], t0, timer;
+      let mr, chunks = [], t0, timer, dict = null, heard = '';
       $('#rec').addEventListener('click', async () => {
         if (mr && mr.state === 'recording') { mr.stop(); return; }
         try {
@@ -385,11 +411,12 @@ async function renderNew() {
           mr.ondataavailable = e => e.data.size && chunks.push(e.data);
           mr.onstop = () => {
             stream.getTracks().forEach(t => t.stop()); clearInterval(timer);
+            if (dict) { dict.stop(); heard = dict.text() || heard; dict = null; }
             $('#rec').classList.remove('on'); $('#recHint').textContent = 'Recorded. Dobara record karne ke liye dabayein.';
             const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
             const url = URL.createObjectURL(blob);
             $('#recOut').innerHTML = `<audio controls src="${url}" style="width:100%"></audio>
-              ${!cfg.transcribe ? `<label class="field">Optional: what was said (used because speech-to-text is off)</label><textarea id="saidText" placeholder="do peti tapal danedar…"></textarea>` : ''}
+              ${!cfg.transcribe ? `<label class="field">Suna gaya text (theek kar sakte hain)</label><textarea id="saidText" placeholder="do peti tapal danedar…">${esc(heard)}</textarea>` : ''}
               <button class="btn primary block" id="sendVoice" style="margin-top:10px">Voice note bhejein →</button>`;
             $('#sendVoice').addEventListener('click', async () => {
               const fd = new FormData();
@@ -401,6 +428,10 @@ async function renderNew() {
               catch (e) { toast(e.message); $('#sendVoice').disabled = false; }
             });
           };
+          if (!cfg.transcribe && SR) {
+            heard = ''; $('#liveText').hidden = false; $('#liveText').textContent = '…';
+            dict = startDictation($('#sttLang').value, (all, fin) => { heard = fin || all; $('#liveText').textContent = all || '…'; });
+          }
           mr.start(); t0 = Date.now(); $('#rec').classList.add('on');
           timer = setInterval(() => ($('#recHint').textContent = `Recording… ${Math.round((Date.now() - t0) / 1000)}s — rokne ke liye dabayein`), 500);
         } catch (e) { toast('Mic not available: ' + e.message); }
@@ -409,10 +440,18 @@ async function renderNew() {
     text: () => {
       body.innerHTML = `<label class="field" for="otext">Order (Roman Urdu, Urdu, Hindi ya English)</label>
         <textarea id="otext" placeholder="do peti tapal danedar, teen darjan lifebuoy…"></textarea>
+        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">🎤 Bol kar likhein</button></div>` : ''}
         <p class="small muted">Samples:</p>
         <div class="row">${SAMPLES.map((s, i) => `<button class="chip sample" data-s="${i}">${esc(s.slice(0, 60))}…</button>`).join('')}</div>
         <button class="btn primary block" id="sendText" style="margin-top:12px">Order bhejein →</button>`;
       body.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) $('#otext').value = SAMPLES[b.dataset.s]; });
+      let dictT = null;
+      $('#dictBtn')?.addEventListener('click', () => {
+        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = '🎤 Bol kar likhein'; return; }
+        const before = $('#otext').value ? $('#otext').value + ' ' : '';
+        dictT = startDictation($('#dictLang').value, all => ($('#otext').value = before + all));
+        if (dictT) $('#dictBtn').textContent = '⏹ Rok dein';
+      });
       $('#sendText').addEventListener('click', async () => {
         const text = $('#otext').value.trim(); if (!text) return toast('Order likhein');
         $('#sendText').disabled = true;

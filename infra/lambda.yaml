@@ -1,0 +1,165 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Awaaz Order on AWS Lambda (free-tier friendly): private S3 bucket for voice notes, DynamoDB table,
+  least-privilege role, one Lambda function with an https Function URL. All demo data is SYNTHETIC.
+  Deploy with infra/deploy-lambda.sh (it uploads the code after the stack is created).
+
+Parameters:
+  OwnerPin:
+    Type: String
+    NoEcho: true
+    MinLength: 4
+    Description: PIN that protects the owner dashboard
+  BedrockModelId:
+    Type: String
+    Default: au.anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: Bedrock model or inference profile id available in this region
+  UseBedrock:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+  UseTranscribe:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Amazon Transcribe (off when the account does not allow it; the browser does speech-to-text instead)
+  TranscribeLanguage:
+    Type: String
+    Default: hi-IN
+    AllowedValues: [hi-IN, pa-IN, en-IN]
+  TwilioAccountSid:
+    Type: String
+    Default: ''
+  TwilioAuthToken:
+    Type: String
+    Default: ''
+    NoEcho: true
+
+Resources:
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTranscripts
+            Status: Enabled
+            Prefix: transcripts/
+            ExpirationInDays: 30
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: awaaz-order-app
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:ListBucket]
+                Resource:
+                  - !GetAtt AudioBucket.Arn
+                  - !Sub '${AudioBucket.Arn}/*'
+              - Effect: Allow
+                Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+                Resource: !GetAtt OrdersTable.Arn
+              - Effect: Allow
+                Action: [transcribe:StartTranscriptionJob, transcribe:GetTranscriptionJob]
+                Resource: '*'
+              - Effect: Allow
+                Action: [bedrock:InvokeModel]
+                Resource: '*'
+
+  AppFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Awaaz Order web app, API and WhatsApp webhook
+      Runtime: nodejs22.x
+      Handler: lambda.handler
+      Role: !GetAtt AppRole.Arn
+      MemorySize: 512
+      Timeout: 60
+      Code:
+        ZipFile: |
+          exports.handler = async () => ({ statusCode: 503, body: 'Awaaz Order code not uploaded yet: run infra/deploy-lambda.sh' });
+      Environment:
+        Variables:
+          STORE: dynamo
+          DYNAMO_TABLE: !Ref OrdersTable
+          S3_BUCKET: !Ref AudioBucket
+          USE_BEDROCK: !Ref UseBedrock
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          USE_TRANSCRIBE: !Ref UseTranscribe
+          TRANSCRIBE_LANGUAGE: !Ref TranscribeLanguage
+          TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+          TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+          OWNER_PIN: !Ref OwnerPin
+          SYNC_PROCESSING: 'true'
+          ALLOW_RESET: 'true'
+
+  AppFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt AppFunction.Arn
+      AuthType: NONE
+
+  AppFunctionUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AppFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+  AppFunctionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AppFunction
+      Action: lambda:InvokeFunction
+      Principal: '*'
+      InvokedViaFunctionUrl: true
+
+Outputs:
+  AppUrl:
+    Description: Owner dashboard (enter your OwnerPin)
+    Value: !GetAtt AppFunctionUrl.FunctionUrl
+  WhatsAppWebhookUrl:
+    Description: Twilio sandbox "When a message comes in" (POST)
+    Value: !Sub '${AppFunctionUrl.FunctionUrl}webhooks/whatsapp'
+  FunctionName:
+    Value: !Ref AppFunction
+  AudioBucketName:
+    Value: !Ref AudioBucket
+  TableName:
+    Value: !Ref OrdersTable

@@ -49,6 +49,7 @@ app.get('/api/config', wrap(async (req, res) => {
     twilio: twilioEnabled(),
     twilioFrom: config.twilioFrom,
     region: config.region,
+    runtime: config.isLambda ? 'lambda' : 'server',
     allowReset: config.allowReset,
     pinRequired: Boolean(config.ownerPin),
     synthetic: true
@@ -180,7 +181,11 @@ app.post('/webhooks/whatsapp', wrap(async (req, res) => {
 app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-app.listen(config.port, () => {
-  console.log(`Awaaz Order running on http://localhost:${config.port}`);
-  console.log(`  store=${store.kind}  s3=${s3Enabled()}  transcribe=${config.useTranscribe}  bedrock=${config.useBedrock}  twilio=${twilioEnabled()}`);
-});
+if (!config.isLambda) {
+  app.listen(config.port, () => {
+    console.log(`Awaaz Order running on http://localhost:${config.port}`);
+    console.log(`  store=${store.kind}  s3=${s3Enabled()}  transcribe=${config.useTranscribe}  bedrock=${config.useBedrock}  twilio=${twilioEnabled()}`);
+  });
+}
+
+export default app;

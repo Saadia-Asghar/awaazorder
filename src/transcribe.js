@@ -5,7 +5,7 @@ import { config, s3Enabled } from './config.js';
 import { DATA_DIR } from './store.js';
 
 const AUDIO_DIR = path.join(DATA_DIR, 'audio');
-fs.mkdirSync(AUDIO_DIR, { recursive: true });
+try { fs.mkdirSync(AUDIO_DIR, { recursive: true }); } catch { /* read-only filesystem (Lambda): audio goes to S3 */ }
 
 let s3, s3mod, tr, trmod;
 async function S3() { if (!s3) { s3mod = await import('@aws-sdk/client-s3'); s3 = new s3mod.S3Client({ region: config.region }); } return s3; }

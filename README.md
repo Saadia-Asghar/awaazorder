@@ -51,6 +51,7 @@ cp .env.example .env      # leave everything off for offline mode
 npm start                 # http://localhost:3000
 npm test                  # parser checks on 7 synthetic orders (Roman Urdu, Urdu script, Devanagari)
 npm run test:aws          # full AWS path with mocked clients: S3 → Transcribe → Bedrock → DynamoDB → approve
+npm run test:lambda       # Lambda handler with Function URL events (PIN, uploads, binary audio, webhook)
 ```
 
 Synthetic voice notes for testing live in `samples/` (robot voice made with espeak-ng; regenerate them with `scripts/make-samples.sh`). Upload one on *Naya order → Audio file*. Real human voice notes give a better demo.
@@ -100,7 +101,20 @@ Open **Naya order → Likh kar**, tap a sample and send it. Then review and appr
 4. Put `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `PUBLIC_URL` in `.env` and restart.
 5. Send a voice note. It appears in the Inbox. Approving it sends the Roman Urdu confirmation back to that phone.
 
-## Deploy on AWS in one step (CloudFormation)
+## Deploy on AWS Lambda (free-tier friendly, recommended)
+
+This is the version deployed for the hackathon. It runs **one Lambda function behind an https Function URL**, with **S3** for voice notes and **DynamoDB** for data. It works on the AWS Free plan. Bedrock usage is paid from the plan's credits, and https lets the browser use the microphone.
+
+In **AWS CloudShell**:
+```bash
+git clone https://github.com/Saadia-Asghar/awaazorder.git && cd awaazorder
+bash infra/deploy-lambda.sh 4826                       # your owner PIN; region = CloudShell's region
+```
+The script prints the App URL and the Twilio webhook URL.
+
+**Speech-to-text on accounts without Transcribe:** some Free-plan accounts block Amazon Transcribe. The app then transcribes in the browser with Chrome's Web Speech API (Urdu ur-PK, Hindi hi-IN, Punjabi) while recording, and still stores the audio in S3 as proof. On a normal account, set `USE_TRANSCRIBE=true` (an `infra/lambda.yaml` parameter) to transcribe server-side, which also covers WhatsApp voice notes.
+
+## Deploy on EC2 with CloudFormation
 
 `infra/cloudformation.yaml` creates a private encrypted S3 bucket (transcripts expire after 30 days), the DynamoDB table, a least-privilege IAM role, and a t3.small EC2 instance. The instance clones this repo, seeds the synthetic data and runs the app on port 80 under systemd.
 
@@ -177,7 +191,10 @@ scripts/setup-aws.js one-time AWS setup
 scripts/smoke-test.js parser tests
 scripts/aws-mock-test.js mocked end-to-end AWS test
 scripts/make-samples.sh synthetic voice-note samples
-infra/cloudformation.yaml one-step AWS deployment
+infra/lambda.yaml    Lambda + Function URL + S3 + DynamoDB (free-tier friendly)
+infra/deploy-lambda.sh one-command deploy from CloudShell
+infra/cloudformation.yaml EC2 alternative
+lambda.js            Lambda entry point (serverless-http)
 SUBMISSION.md        Google Form text, video shot list, judge Q&A
 ```
 

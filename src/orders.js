@@ -45,11 +45,12 @@ export async function createOrder({ phone, source, text, audio }) {
   if (audio) order.audio = await saveAudio(id, audio.buffer, audio.mime, audio.filename);
   await store.put('orders', order);
   await audit(id, 'received', source === 'whatsapp' ? 'retailer' : 'owner', { source, inputType: order.inputType });
-  processOrder(id).catch(async err => {
+  const run = processOrder(id).catch(async err => {
     console.error('processOrder failed', id, err);
     const o = await store.get('orders', id);
     if (o) { o.state = 'needs_review'; o.error = String(err.message || err); o.updatedAt = now(); await store.put('orders', o); }
   });
+  if (config.syncProcessing) { await run; return (await store.get('orders', id)) || order; }
   return order;
 }
 
@@ -80,8 +81,9 @@ export async function processOrder(id, { forceText } = {}) {
         return order;
       }
     } else if (order.text && order.text.trim()) {
-      text = order.text; // typed alongside the recording
+      text = order.text; // transcribed in the browser (Web Speech) or typed alongside the recording
       order.transcript = text;
+      order.processing = { ...(order.processing || {}), stt: 'browser' };
     } else {
       order.error = 'Speech-to-text is off in this mode. Listen and type the order below, or enable Amazon Transcribe.';
       await setState(order, 'needs_review', 'system', { error: order.error });

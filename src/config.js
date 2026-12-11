@@ -24,7 +24,10 @@ export const config = {
   validateTwilio: bool(process.env.VALIDATE_TWILIO_SIGNATURE, false),
 
   allowReset: bool(process.env.ALLOW_RESET, true),
-  ownerPin: String(process.env.OWNER_PIN || '').trim()
+  ownerPin: String(process.env.OWNER_PIN || '').trim(),
+  isLambda: Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME),
+  // In Lambda the work must finish before the response is sent
+  syncProcessing: bool(process.env.SYNC_PROCESSING, Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME))
 };
 
 export const twilioEnabled = () => Boolean(config.twilioSid && config.twilioToken);

@@ -7,6 +7,7 @@ const log = (ok, msg) => console.log(`${ok ? '✓' : '✗'} ${msg}`);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function s3() {
+  if (process.env.SKIP_BUCKET === 'true') return log(true, `S3 bucket ${config.s3Bucket} (managed by CloudFormation)`);
   if (!config.s3Bucket) return log(false, 'S3_BUCKET not set — skipping S3');
   const { S3Client, HeadBucketCommand, CreateBucketCommand, PutPublicAccessBlockCommand } = await import('@aws-sdk/client-s3');
   const c = new S3Client({ region: config.region });
@@ -36,6 +37,8 @@ async function dynamo() {
     }
   } else log(true, `DynamoDB table ${config.dynamoTable} exists`);
   const doc = lib.DynamoDBDocumentClient.from(c, { marshallOptions: { removeUndefinedValues: true } });
+  const existing = await doc.send(new lib.QueryCommand({ TableName: config.dynamoTable, KeyConditionExpression: 'pk = :p', ExpressionAttributeValues: { ':p': 'products' }, Limit: 1 }));
+  if (existing.Items?.length && process.env.RESEED !== 'true') return log(true, 'Data already seeded (set RESEED=true to overwrite)');
   const recs = seedRecords();
   const key = { products: 'id', aliases: 'text', retailers: 'phone', orders: 'id' };
   let n = 0;
