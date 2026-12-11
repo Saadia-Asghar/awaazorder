@@ -18,6 +18,19 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Owner PIN: when OWNER_PIN is set, every dashboard API call needs it. The Twilio webhook stays open (it has its own signature check).
+import crypto from 'node:crypto';
+const pinOk = given => {
+  if (!config.ownerPin) return true;
+  const a = Buffer.from(String(given || '')), b = Buffer.from(config.ownerPin);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+app.use('/api', (req, res, next) => {
+  if (req.path === '/config') return next();
+  if (pinOk(req.get('X-Owner-Pin') || req.query.pin)) return next();
+  res.status(401).json({ error: 'Owner PIN required', pinRequired: true });
+});
+
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(err => {
   console.error(err);
   res.status(err.status || 500).json({ error: err.message || String(err) });
@@ -37,6 +50,7 @@ app.get('/api/config', wrap(async (req, res) => {
     twilioFrom: config.twilioFrom,
     region: config.region,
     allowReset: config.allowReset,
+    pinRequired: Boolean(config.ownerPin),
     synthetic: true
   });
 }));

@@ -16,7 +16,11 @@ const cases = [
   ['हाजी साहब दो पेटी टपाल दानेदार और तीन दर्जन लाइफबॉय और एक कार्टन सर्फ एक्सेल',
     [['Tapal Danedar', 24], ['Lifebuoy', 36], ['Surf Excel', 12]]],
   ['tang 2 dabbe rooh afza 6 botal knorr noodles 1 peti aur pepsi dedh darjan',
-    [['Tang', 48], ['Rooh Afza', 6], ['Knorr', 72], ['Pepsi', 18]]]
+    [['Tang', 48], ['Rooh Afza', 6], ['Knorr', 72], ['Pepsi', 18]]],
+  ['حاجی صاحب، دو پیٹی ٹپال دانے دار، ایک کارٹن سرف بڑا، تین درجن لائف بوائے، اور ڈالڈا پانچ کلو بھیج دیں',
+    [['Tapal Danedar', 24], ['Surf Excel 1kg', 12], ['Lifebuoy', 36], ['Dalda Banaspati 5kg', 1]]],
+  ['تانگ دو ڈبے، روح افزا چھ بوتل، اور کنور نوڈلز ایک پیٹی',
+    [['Tang', 48], ['Rooh Afza', 6], ['Knorr', 72]]]
 ];
 
 let pass = 0, fail = 0;

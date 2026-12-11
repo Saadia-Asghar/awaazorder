@@ -1,0 +1,187 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Awaaz Order (AWSome Build Hackathon 1.0): S3 bucket for voice notes, DynamoDB table, least-privilege IAM role
+  for Transcribe/Bedrock/S3/DynamoDB, and one EC2 instance that runs the app from GitHub on port 80.
+  All demo data is SYNTHETIC.
+
+Parameters:
+  GitRepoUrl:
+    Type: String
+    Default: https://github.com/Saadia-Asghar/awaazorder.git
+    Description: Public Git repository to deploy
+  OwnerPin:
+    Type: String
+    NoEcho: true
+    MinLength: 4
+    Description: PIN that protects the owner dashboard (required on a public URL)
+  BedrockModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: Bedrock model or inference profile id you have enabled in this region
+  TranscribeLanguage:
+    Type: String
+    Default: hi-IN
+    AllowedValues: [hi-IN, pa-IN, en-IN]
+  TwilioAccountSid:
+    Type: String
+    Default: ''
+    Description: Optional. Leave empty to simulate WhatsApp sends.
+  TwilioAuthToken:
+    Type: String
+    Default: ''
+    NoEcho: true
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small, t3.medium]
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTranscripts
+            Status: Enabled
+            Prefix: transcripts/
+            ExpirationInDays: 30
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: awaaz-order-app
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:ListBucket]
+                Resource:
+                  - !GetAtt AudioBucket.Arn
+                  - !Sub '${AudioBucket.Arn}/*'
+              - Effect: Allow
+                Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:DescribeTable]
+                Resource: !GetAtt OrdersTable.Arn
+              - Effect: Allow
+                Action: [transcribe:StartTranscriptionJob, transcribe:GetTranscriptionJob, transcribe:CreateVocabulary, transcribe:GetVocabulary]
+                Resource: '*'
+              - Effect: Allow
+                Action: [bedrock:InvokeModel]
+                Resource: '*'
+
+  AppInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref AppRole]
+
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Awaaz Order web (HTTP only; manage the instance through SSM Session Manager)
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+  AppInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref AppInstanceProfile
+      SecurityGroupIds: [!GetAtt AppSecurityGroup.GroupId]
+      Tags:
+        - Key: Name
+          Value: awaaz-order
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y nodejs nodejs-npm git || dnf install -y nodejs npm git
+          node --version
+          cd /opt
+          git clone --depth 1 ${GitRepoUrl} awaaz-order
+          cd awaaz-order
+          npm ci --omit=dev
+          cat > .env <<'ENVEOF'
+          PORT=80
+          AWS_REGION=${AWS::Region}
+          STORE=dynamo
+          DYNAMO_TABLE=${OrdersTable}
+          S3_BUCKET=${AudioBucket}
+          USE_TRANSCRIBE=true
+          TRANSCRIBE_LANGUAGE=${TranscribeLanguage}
+          USE_BEDROCK=true
+          BEDROCK_MODEL_ID=${BedrockModelId}
+          TWILIO_ACCOUNT_SID=${TwilioAccountSid}
+          TWILIO_AUTH_TOKEN=${TwilioAuthToken}
+          OWNER_PIN=${OwnerPin}
+          ALLOW_RESET=true
+          ENVEOF
+          sed -i 's/^ *//' .env
+          chown -R ec2-user:ec2-user /opt/awaaz-order
+          sudo -u ec2-user npm run setup-aws || true
+          cat > /etc/systemd/system/awaaz-order.service <<'SVCEOF'
+          [Unit]
+          Description=Awaaz Order
+          After=network-online.target
+          [Service]
+          WorkingDirectory=/opt/awaaz-order
+          ExecStart=/usr/bin/node server.js
+          User=ec2-user
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
+          Restart=always
+          [Install]
+          WantedBy=multi-user.target
+          SVCEOF
+          sed -i 's/^ *//' /etc/systemd/system/awaaz-order.service
+          systemctl daemon-reload
+          systemctl enable --now awaaz-order
+
+Outputs:
+  AppUrl:
+    Description: Owner dashboard (enter your OwnerPin)
+    Value: !Sub 'http://${AppInstance.PublicDnsName}'
+  WhatsAppWebhookUrl:
+    Description: Paste into Twilio sandbox "When a message comes in" (POST)
+    Value: !Sub 'http://${AppInstance.PublicDnsName}/webhooks/whatsapp'
+  AudioBucketName:
+    Value: !Ref AudioBucket
+  TableName:
+    Value: !Ref OrdersTable

@@ -37,12 +37,12 @@ async function dynamo() {
   } else log(true, `DynamoDB table ${config.dynamoTable} exists`);
   const doc = lib.DynamoDBDocumentClient.from(c, { marshallOptions: { removeUndefinedValues: true } });
   const recs = seedRecords();
-  const key = { products: 'id', aliases: 'text', retailers: 'phone' };
+  const key = { products: 'id', aliases: 'text', retailers: 'phone', orders: 'id' };
   let n = 0;
   for (const col of Object.keys(key)) for (const r of recs[col]) {
     await doc.send(new lib.PutCommand({ TableName: config.dynamoTable, Item: { pk: col, sk: String(r[key[col]]), data: r } })); n++;
   }
-  log(true, `Seeded ${n} synthetic records (products, nicknames, retailers)`);
+  log(true, `Seeded ${n} synthetic records (products, nicknames, retailers, 5 weeks of order history)`);
 }
 
 async function vocabulary() {

@@ -49,8 +49,11 @@ When Bedrock is off or fails, a **rule-based Urdu/Hindi/Punjabi parser** (`src/p
 npm install
 cp .env.example .env      # leave everything off for offline mode
 npm start                 # http://localhost:3000
-npm test                  # parser checks on 5 synthetic orders
+npm test                  # parser checks on 7 synthetic orders (Roman Urdu, Urdu script, Devanagari)
+npm run test:aws          # full AWS path with mocked clients: S3 → Transcribe → Bedrock → DynamoDB → approve
 ```
+
+Synthetic voice notes for testing live in `samples/` (robot voice made with espeak-ng; regenerate them with `scripts/make-samples.sh`). Upload one on *Naya order → Audio file*. Real human voice notes give a better demo.
 
 Open **Naya order → Likh kar**, tap a sample and send it. Then review and approve it in the Inbox. Offline mode uses a local JSON store and simulates the WhatsApp send.
 
@@ -97,7 +100,23 @@ Open **Naya order → Likh kar**, tap a sample and send it. Then review and appr
 4. Put `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `PUBLIC_URL` in `.env` and restart.
 5. Send a voice note. It appears in the Inbox. Approving it sends the Roman Urdu confirmation back to that phone.
 
-## Deploy on EC2 (simple)
+## Deploy on AWS in one step (CloudFormation)
+
+`infra/cloudformation.yaml` creates a private encrypted S3 bucket (transcripts expire after 30 days), the DynamoDB table, a least-privilege IAM role, and a t3.small EC2 instance. The instance clones this repo, seeds the synthetic data and runs the app on port 80 under systemd.
+
+```bash
+aws cloudformation deploy --region us-east-1 --stack-name awaaz-order \
+  --template-file infra/cloudformation.yaml --capabilities CAPABILITY_IAM \
+  --parameter-overrides OwnerPin=4826 TwilioAccountSid=ACxxx TwilioAuthToken=xxx
+aws cloudformation describe-stacks --stack-name awaaz-order --query "Stacks[0].Outputs"
+```
+Wait about 3 minutes after the stack finishes, then open `AppUrl` and enter your PIN. Paste `WhatsAppWebhookUrl` into the Twilio sandbox. Enable Bedrock model access in that region first. Browsers only allow microphone recording on https or localhost, so record from a local run or a cloudflared https tunnel; WhatsApp voice notes work fine over http.
+
+## Owner PIN
+
+Set `OWNER_PIN` in `.env` (or the CloudFormation parameter) whenever the app is on a public URL. Every dashboard API call then needs the PIN, and the browser asks for it once. The Twilio webhook stays open and can be locked further with `VALIDATE_TWILIO_SIGNATURE=true`.
+
+## Deploy on EC2 by hand
 
 ```bash
 # Amazon Linux 2023, t3.small, attach an IAM role with the policy above, open port 3000 (or put it behind a load balancer/https)
@@ -129,6 +148,7 @@ Retailer (WhatsApp) → Twilio sandbox → POST /webhooks/whatsapp (Express on E
 - **Approve is blocked** while any line has no product, a zero quantity or a stock shortfall.
 - **Original audio is kept** with every order for disputes, and the full audit trail is visible on each order.
 - **Bedrock can only pick catalog ids.** Unknown ids become red lines that a person must fix.
+- **Owner PIN** protects the dashboard on a public URL.
 - **All data is synthetic** and labelled in the UI banner, the seed file and on every challan and message.
 
 ## 3-minute demo script
@@ -155,6 +175,10 @@ public/              mobile-first dashboard (Inbox, Review, Naya order, Pick lis
 data/seed.json       SYNTHETIC catalog (40 products), nicknames, 12 retailers
 scripts/setup-aws.js one-time AWS setup
 scripts/smoke-test.js parser tests
+scripts/aws-mock-test.js mocked end-to-end AWS test
+scripts/make-samples.sh synthetic voice-note samples
+infra/cloudformation.yaml one-step AWS deployment
+SUBMISSION.md        Google Form text, video shot list, judge Q&A
 ```
 
 ## Known limits

@@ -23,7 +23,8 @@ export const config = {
   twilioFrom: process.env.TWILIO_WHATSAPP_FROM || 'whatsapp:+14155238886',
   validateTwilio: bool(process.env.VALIDATE_TWILIO_SIGNATURE, false),
 
-  allowReset: bool(process.env.ALLOW_RESET, true)
+  allowReset: bool(process.env.ALLOW_RESET, true),
+  ownerPin: String(process.env.OWNER_PIN || '').trim()
 };
 
 export const twilioEnabled = () => Boolean(config.twilioSid && config.twilioToken);

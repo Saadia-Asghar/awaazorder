@@ -21,11 +21,26 @@ const SAMPLES = [
 let cfg = {}, products = [], retailers = [], productById = {};
 let pollTimer = null, currentView = null;
 
-async function api(path, opts = {}) {
-  const init = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } };
+const getPin = () => { try { return localStorage.getItem('awaazPin') || ''; } catch { return api._pin || ''; } };
+const setPin = v => { api._pin = v; try { localStorage.setItem('awaazPin', v); } catch {} };
+function askPin() {
+  if (!askPin._p) askPin._p = askPinOnce().finally(() => setTimeout(() => (askPin._p = null), 0));
+  return askPin._p;
+}
+async function askPinOnce() {
+  const ok = await confirmDialog('Owner PIN', '<p class="small">Yeh dashboard sirf owner ke liye hai. PIN darj karein.</p><input type="password" id="pinIn" inputmode="numeric" autocomplete="current-password">', 'Unlock');
+  if (!ok) return false;
+  setPin($('#pinIn').value.trim());
+  return true;
+}
+async function api(path, opts = {}, retried = false) {
+  const init = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(getPin() ? { 'X-Owner-Pin': getPin() } : {}), ...(opts.headers || {}) } };
   if (init.body && typeof init.body === 'object' && !(init.body instanceof FormData)) init.body = JSON.stringify(init.body);
   const res = await fetch(path, init);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.pinRequired && !retried) {
+    if (await askPin()) return api(path, opts, true);
+  }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
@@ -158,7 +173,7 @@ function drawOrder() {
     ${processing ? `<div class="banner ok">${o.state === 'transcribing' ? 'Amazon Transcribe voice note sun raha hai… (10–30 sec)' : 'Order process ho raha hai…'}</div>` : ''}
 
     <div class="card">
-      ${o.audio ? `<div class="audio-box"><audio controls preload="none" src="/api/orders/${encodeURIComponent(o.id)}/audio"></audio></div>` : ''}
+      ${o.audio ? `<div class="audio-box"><audio controls preload="none" src="/api/orders/${encodeURIComponent(o.id)}/audio${getPin() ? '?pin=' + encodeURIComponent(getPin()) : ''}"></audio></div>` : ''}
       ${(o.transcript || o.text) ? `<div class="transcript" id="transcript">${transcriptHtml()}</div>
         ${o.transcript && o.roman && o.transcript !== o.roman && /[ऀ-ॿ؀-ۿ]/.test(o.transcript) ? `<details class="small muted" style="margin-top:6px"><summary>Original transcript</summary>${esc(o.transcript)}</details>` : ''}` : ''}
       ${o.processing ? `<p class="small muted" style="margin:8px 0 0">${o.processing.transcribeSeconds ? `Transcribe ${esc(o.processing.language)}: ${o.processing.transcribeSeconds}s · ` : ''}Extracted by ${o.processing.extractor === 'bedrock' ? 'Amazon Bedrock' : 'rule parser'}${o.processing.bedrockError ? ' (Bedrock error, fell back)' : ''}</p>` : ''}

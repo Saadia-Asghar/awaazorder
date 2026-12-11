@@ -103,7 +103,7 @@ const NUMBER_WORDS = {
   barah: 12, bara12: 12, terah: 13, tera: 13, chaudah: 14, chauda: 14, pandrah: 15, pandra: 15, solah: 16, sola: 16,
   satrah: 17, atharah: 18, unnees: 19, bees: 20, bis: 20, twenty: 20, pachees: 25, pachis: 25, tees: 30, tis: 30,
   chalees: 40, chalis: 40, pachas: 50, pachaas: 50, saath: 60, sattar: 70, assi: 80, nabbe: 90, sau: 100, so: 100,
-  aadha: 0.5, adha: 0.5, aadhi: 0.5, adhi: 0.5, sawa: 1.25, dedh: 1.5, derh: 1.5, dhai: 2.5, dhaai: 2.5, arhai: 2.5
+  chh: 6, aadha: 0.5, adha: 0.5, aadhi: 0.5, adhi: 0.5, sawa: 1.25, dedh: 1.5, derh: 1.5, dhai: 2.5, dhaai: 2.5, arhai: 2.5
 };
 // words that are numbers in one place and something else in another
 const AMBIGUOUS_NUMBERS = new Set(['do', 'no', 'so', 'tin', 'sat', 'saath', 'bis', 'tis', 'che', 'ath', 'aat']);
@@ -112,7 +112,7 @@ const VERBS_BEFORE_DO = new Set(['bhej', 'bhejo', 'bhijwa', 'bhijwa', 'de', 'kar
 export const UNIT_WORDS = {
   carton: ['peti', 'peeti', 'pethi', 'petti', 'pati', 'carton', 'cartan', 'kartan', 'kartoon', 'cartoon', 'cartons', 'box', 'boxes', 'karton'],
   darjan: ['darjan', 'darjen', 'darzan', 'dozen', 'darjn', 'drjan', 'darjin'],
-  kg: ['kilo', 'kilu', 'kg', 'kgs', 'kilogram', 'killo', 'keelo'],
+  kg: ['kilo', 'kilu', 'kg', 'kgs', 'kilogram', 'killo', 'keelo', 'klo', 'kelo', 'kilow'],
   litre: ['litre', 'liter', 'letar', 'leter', 'litar', 'ltr'],
   dabba: ['dabba', 'daba', 'dabbe', 'dabay', 'dibba', 'dibbe'],
   piece: ['adad', 'pcs', 'pc', 'piece', 'pieces', 'packet', 'packets', 'paket', 'pack', 'packs', 'botal', 'bottle', 'bottles', 'tin', 'pouch', 'bag', 'bori', 'boree', 'bora', 'boriyan', 'thaila', 'thela']
@@ -135,11 +135,11 @@ mera meri mere mujhe humain hamein hamain chahiye chaiye chahye chahie bhej bhej
 please plz pls ji ka ki ke wala wale aur or and bhi kal aaj subah sobah shaam sham tak delivery karna karwa karwana karo sath saath hai hain ho
 hon jaye jayega jaega mein main me se ko the a an is ye yeh wo woh is liye kuch thora thoda zara jaldi abhi shukriya thanks thank you okay ok
 haan han theek thik phir fir then plus also bas list likh likho note karlo kar lo lo bhai jaan dukaan dukan wali store sahiba
-haajee haaji saahab saheb sahb o aadaab adaab bhaai jee hamko humko mujhko apna apni chahie chaahie bhejie bhejiye bhejen bhejna deejie dijiye`.split(/\s+/));
+haajee haaji saahab saheb sahb bhij bhijo bhijen din dyn o aadaab adaab bhaai jee hamko humko mujhko apna apni chahie chaahie bhejie bhejiye bhejen bhejna deejie dijiye`.split(/\s+/));
 const NOTE_WORDS = new Set(['kal', 'aaj', 'subah', 'sobah', 'shaam', 'sham', 'jaldi', 'abhi', 'parson', 'dopahar', 'raat', 'monday', 'peer', 'mangal', 'budh', 'jumerat', 'juma', 'hafta', 'itwar']);
-const SIZE_BIG = new Set(['bara', 'bada', 'bari', 'badi', 'large', 'big', 'family', 'jumbo', 'barra']);
+const SIZE_BIG = new Set(['bara', 'bra', 'bri', 'bada', 'bari', 'badi', 'large', 'big', 'family', 'jumbo', 'barra']);
 const SIZE_SMALL = new Set(['chota', 'chhota', 'choti', 'chhoti', 'small', 'mini', 'chotta']);
-const SEPARATORS = new Set(['aur', 'or', 'and', 'phir', 'fir', 'plus', ',', '.', '|', '\n', '-']);
+const SEPARATORS = new Set(['aur', 'aor', 'awr', 'or', 'and', 'phir', 'fir', 'plus', ',', '.', '|', '\n', '-']);
 
 export function unitLabel(unit, product) {
   switch (unit) {
@@ -302,7 +302,10 @@ export function parseOrderText(rawText, products, aliases = []) {
 
     const aliasWords = s.raw.filter(w => NUMBER_WORDS[w] === undefined && !/^\d/.test(w) && !UNIT_LOOKUP[w]);
     const alias = matchAlias(aliasWords, aliases);
-    const ranked = rankProducts(productWords.filter(w => !SIZE_BIG.has(w) && !SIZE_SMALL.has(w)), products, hints);
+    const coreWords = productWords.filter(w => !SIZE_BIG.has(w) && !SIZE_SMALL.has(w));
+    // speech-to-text often splits brand names ("laif boaie"): also try adjacent words joined
+    const joined = coreWords.slice(1).map((w, k) => coreWords[k] + w).filter(w => w.length <= 14);
+    const ranked = rankProducts(coreWords.concat(joined), products, hints);
     let productId = null, confidence = 0, alternatives = [];
 
     if (alias) {
