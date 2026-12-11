@@ -1,5 +1,12 @@
 // Urdu / English strings for the dashboard. Keys are the English text.
 export const UR = {
+  // reskin additions
+  'Voice notes become priced orders you approve in one tap.': 'وائس نوٹ قیمت لگے آرڈر بن جاتے ہیں جنہیں آپ ایک ٹیپ سے منظور کرتے ہیں۔',
+  'The shop sends a normal WhatsApp voice note.': 'دکاندار عام واٹس ایپ وائس نوٹ بھیجتا ہے۔',
+  'Speech becomes text, then matches your catalog and prices.': 'آواز متن بنتی ہے اور آپ کے کیٹلاگ اور قیمتوں سے ملتی ہے۔',
+  'Green lines are sure, yellow need a check. Nothing sends without you.': 'سبز لائن یقینی، پیلی چیک کرنی ہے۔ آپ کے بغیر کچھ نہیں جاتا۔',
+  'Voice note to order': 'وائس نوٹ سے آرڈر',
+  'Next order': 'اگلا آرڈر', 'Create your own shop': 'اپنی دکان بنائیں', 'Open order': 'آرڈر کھولیں', 'Search': 'تلاش', 'days since': 'گزرے دن', 'usual rhythm': 'عام وقفہ', 'late': 'تاخیر', 'orders': 'آرڈر',
   // first-time setup choice
   'Next you choose: try your shop with sample data, or start fresh with your own.': 'اس کے بعد آپ چنیں گے: نمونہ ڈیٹا کے ساتھ آزمائیں یا اپنی دکان نئے سرے سے شروع کریں۔',
   'Welcome': 'خوش آمدید', 'Start over': 'دوبارہ شروع کریں', 'How do you want to start': 'آپ کیسے شروع کرنا چاہتے ہیں',
@@ -96,7 +103,7 @@ export const UR = {
   'Tap and speak, then tap again': 'ٹیپ کریں اور بولیں، پھر دوبارہ ٹیپ کریں', 'Recording…': 'ریکارڈنگ…', 'tap to stop': 'روکنے کے لیے ٹیپ کریں',
   'Recorded. Tap to record again.': 'ریکارڈ ہو گیا۔ دوبارہ ریکارڈ کے لیے ٹیپ کریں۔', 'Text heard (you can correct it)': 'سنا گیا متن (درست کر سکتے ہیں)',
   'Send voice note →': 'وائس نوٹ بھیجیں ←', 'Microphone not available': 'مائیکروفون دستیاب نہیں',
-  'Order (Roman Urdu, Urdu, Hindi or English)': 'آرڈر (رومن اردو، اردو، ہندی یا انگریزی)', 'Samples:': 'نمونے:', '🎤 Speak to type': '🎤 بول کر لکھیں', '⏹ Stop': '⏹ روکیں',
+  'Order (Roman Urdu, Urdu, Hindi or English)': 'آرڈر (رومن اردو، اردو، ہندی یا انگریزی)', 'Samples:': 'نمونے:', 'Speak to type': 'بول کر لکھیں', '⏹ Stop': '⏹ روکیں',
   'Send order →': 'آرڈر بھیجیں ←', 'Type the order': 'آرڈر لکھیں', 'WhatsApp voice note (.ogg / .opus / .m4a / .mp3 / .wav)': 'واٹس ایپ وائس نوٹ (.ogg / .opus / .m4a / .mp3 / .wav)',
   'Optional: what was said': 'اختیاری: کیا کہا گیا', 'Upload →': 'اپ لوڈ ←', 'Choose a file': 'فائل چنیں',
   'Real WhatsApp': 'اصل واٹس ایپ', 'Join the Twilio sandbox, then send a voice note to': 'ٹویلیو سینڈ باکس جوائن کریں، پھر وائس نوٹ بھیجیں',

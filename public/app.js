@@ -1,5 +1,6 @@
 // Awaaz Order — dashboard (no build step, plain ES modules). Urdu (RTL) and English.
 import { UR, STATE_KEYS } from './i18n.js';
+import { bars, hbar, track, initTips } from '/charts.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -36,7 +37,7 @@ const SAMPLES = [
   'tapal chota 3 darjan, sufi tail 5 litre do botal, rio biscuit 2 peti',
   'tang 2 dabbe rooh afza 6 botal knorr noodles 1 peti aur pepsi dedh darjan'
 ];
-const LOGO = (size = 40) => `<svg class="logo-svg" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12824f"/><stop offset="1" stop-color="#0b5d3b"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#lg${size})"/><path d="M15 16h34a7 7 0 0 1 7 7v15a7 7 0 0 1-7 7H31l-10 8v-8h-6a7 7 0 0 1-7-7V23a7 7 0 0 1 7-7z" fill="#fff"/><g stroke="#0b5d3b" stroke-width="3.6" stroke-linecap="round"><path d="M21 28.5v5M27.5 24.5v13M34 26.5v9M40.5 22.5v17"/></g><circle cx="50" cy="16" r="9.5" fill="#f5b800" stroke="#fff" stroke-width="2.5"/><path d="M45.8 16.2l2.9 2.9 5.2-5.6" stroke="#0b5d3b" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const LOGO = (size = 40) => `<svg class="logo-svg" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4A25F"/><stop offset="1" stop-color="#EC802B"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#lg${size})"/><path d="M15 16h34a7 7 0 0 1 7 7v15a7 7 0 0 1-7 7H31l-10 8v-8h-6a7 7 0 0 1-7-7V23a7 7 0 0 1 7-7z" fill="#FBF5EB"/><g stroke="#3A2112" stroke-width="3.6" stroke-linecap="round"><path d="M21 28.5v5M27.5 24.5v13M34 26.5v9M40.5 22.5v17"/></g><circle cx="50" cy="16" r="9.5" fill="#EDC55B" stroke="#FBF5EB" stroke-width="2.5"/><path d="M45.8 16.2l2.9 2.9 5.2-5.6" stroke="#3A2112" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 let cfg = {}, products = [], retailers = [], productById = {}, me = null;
 let pollTimer = null, currentView = null, loggedIn = false, badgeTimers = [];
@@ -74,11 +75,17 @@ function ago(iso) {
   if (s < 86400) return `${Math.floor(s / 3600)} ${t('hours ago')}`;
   return new Date(iso).toLocaleDateString();
 }
+function bindFlips() {
+  $$('.flip').forEach(f => {
+    f.querySelector('.flip-front').addEventListener('click', () => f.classList.toggle('on'));
+    f.querySelector('.flip-back').addEventListener('click', e => { if (!e.target.closest('a, button')) f.classList.remove('on'); });
+  });
+}
 const stateLabel = st => t(STATE_KEYS[st] || st);
 const stateChip = st => `<span class="state ${st}">${esc(stateLabel(st))}</span>`;
 const srcIcon = src => src === 'whatsapp'
   ? '<span class="src" title="WhatsApp"><svg viewBox="0 0 24 24" fill="#25d366"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>WhatsApp</span>'
-  : src === 'web-audio' ? `<span class="src">🎙 ${t('Web voice')}</span>` : `<span class="src">⌨ ${t('Typed')}</span>`;
+  : src === 'web-audio' ? `<span class="src"><i class="icon-microphone" aria-hidden="true"></i> ${t('Web voice')}</span>` : `<span class="src"><i class="icon-pencil" aria-hidden="true"></i> ${t('Typed')}</span>`;
 
 // WhatsApp click-to-chat: opens the owner's own WhatsApp (app on phone, WhatsApp Web on computer) with the message typed in.
 const waLink = (phone, text = '') => `https://wa.me/${String(phone || '').replace(/\D/g, '')}${text ? '?text=' + encodeURIComponent(text) : ''}`;
@@ -93,8 +100,8 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 async function loadRefs() {
   [products, retailers, me] = await Promise.all([api('/api/products'), api('/api/retailers'), api('/api/me')]);
   productById = Object.fromEntries(products.map(p => [p.id, p]));
-  $('#bizName').textContent = me.business + (me.demo ? ` · ${t('Demo shop')}` : '');
-  const m = (on, label, title) => `<span class="mode ${on ? 'on' : ''}" title="${esc(title)}">${on ? '●' : '○'} ${label}</span>`;
+  $('#bizName').textContent = me.business + (me.demo ? `, ${t('Demo shop')}` : '');
+  const m = (on, label, title) => `<span class="mode ${on ? 'on' : ''}" title="${esc(title)}">${label}${on ? '' : ' off'}</span>`;
   $('#modes').innerHTML = (cfg.transcribe ? m(true, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) : m(Boolean(SR), 'Speech', 'Speech-to-text in Chrome (ur-PK / hi-IN)'))
     + m(cfg.s3, 'S3', 'Voice notes stored in Amazon S3') + (cfg.runtime === 'lambda' ? m(true, 'Lambda', 'Running on AWS Lambda') : '') + m(cfg.bedrock, 'Bedrock', cfg.bedrockModel || 'Bedrock off: rule parser')
     + m(cfg.store === 'dynamo', 'DynamoDB', `store: ${cfg.store}`) + m(cfg.twilio, 'WhatsApp', cfg.twilio ? 'Twilio sandbox connected' : 'Twilio off: messages simulated');
@@ -183,57 +190,48 @@ function showSplash() {
 async function renderHome() {
   const live = cfg.runtime === 'lambda';
   const signedIn = Boolean(getToken());
+  const feats = [['icon-microphone', 'Voice note to order'], ['icon-bulb', 'Remembers'], ['icon-check', 'Owner approval'], ['icon-refresh', 'Reorder reminders'], ['icon-wallet', 'Udhaar collection'], ['icon-docs', 'Pick list & challan']];
   app.innerHTML = `
   <section class="hero">
     <div class="hero-text">
-      <span class="pill">AWSome Build Hackathon 1.0 · Karobar, Redefined</span>
       <h1 class="hero-title">${t('Customers keep sending voice notes.')}<br><span>${t('The order builds itself.')}</span></h1>
-      <p class="hero-sub">${t('Awaaz Order turns the Urdu and Punjabi WhatsApp voice notes that kiryana shops send their wholesaler into checked, priced orders. The owner approves each one with a single tap.')}</p>
+      <p class="hero-sub">${t('Voice notes become priced orders you approve in one tap.')}</p>
       <div class="row">
-        ${signedIn ? `<a class="btn primary" href="#/inbox">${t('Inbox')} →</a>` : `<button class="btn primary" id="demoBtn">${t('Try the demo (no sign-up)')}</button>
+        ${signedIn ? `<a class="btn primary" href="#/inbox">${t('Inbox')} <i class="icon-arrow-right" aria-hidden="true"></i></a>` : `<button class="btn primary" id="demoBtn">${t('Try the demo (no sign-up)')}</button>
         <a class="btn" href="#/auth/signin">${t('Sign in / Sign up')}</a>`}
       </div>
-      <p class="small muted" style="margin-top:12px">${t('For small wholesalers serving 50–300 kiryana shops. Retailers install nothing.')}</p>
     </div>
     <div class="hero-demo" aria-hidden="true">
-      <div class="wa"><div class="wa-head">Shabbir General Store · voice note 0:24</div>
-        <div class="wa-bubble in" dir="ltr">🎙 “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
-      <div class="demo-arrow">↓ Awaaz Order</div>
+      <div class="wa"><div class="wa-head">Shabbir General Store, voice note 0:24</div>
+        <div class="wa-bubble in" dir="ltr"><i class="icon-microphone"></i> “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
+      <div class="demo-arrow"><i class="icon-arrow-down"></i> Awaaz Order</div>
       <div class="card" style="margin:0" dir="ltr">
-        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti · 24 pack</b></div>
-        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti · 12 pack</b></div>
-        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan · 36 pc</b></div>
-        <div class="spread" style="margin-top:10px"><span class="muted small">Total</span><b>Rs 52,380</b></div>
-        <div class="btn primary block" style="margin-top:10px;pointer-events:none">Approve &amp; send ✓</div>
+        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti <small>24 pack</small></b></div>
+        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti <small>12 pack</small></b></div>
+        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan <small>36 pc</small></b></div>
+        <div class="spread" style="margin-top:12px"><span class="muted small">Total</span><b>Rs 52,380</b></div>
+        <div class="btn primary block" style="margin-top:12px;pointer-events:none">Approve &amp; send <i class="icon-check"></i></div>
       </div>
     </div>
   </section>
   <section id="how">
     <h2 class="sec-title">${t('How it works')}</h2>
     <div class="steps">
-      <div class="step"><b>1</b><h3>${t('A voice note arrives')}</h3><p>${t('The shop sends its usual WhatsApp voice note, with no app to install. The audio is kept on Amazon S3 as proof.')}</p></div>
-      <div class="step"><b>2</b><h3>${t('The order is built')}</h3><p>${t('Speech becomes text and Amazon Bedrock matches it to your own catalog. Peti, darjan, dabba and “paanch kilo” are converted, priced and checked against stock.')}</p></div>
-      <div class="step"><b>3</b><h3>${t('You approve')}</h3><p>${t('Green lines are certain, yellow ones need a check. You see the exact message before it is sent; nothing goes out without your tap.')}</p></div>
+      <div class="step"><b>1</b><h3>${t('A voice note arrives')}</h3><p>${t('The shop sends a normal WhatsApp voice note.')}</p></div>
+      <div class="step"><b>2</b><h3>${t('The order is built')}</h3><p>${t('Speech becomes text, then matches your catalog and prices.')}</p></div>
+      <div class="step"><b>3</b><h3>${t('You approve')}</h3><p>${t('Green lines are sure, yellow need a check. Nothing sends without you.')}</p></div>
     </div>
   </section>
   <section>
     <h2 class="sec-title">${t('What you get')}</h2>
-    <div class="features">
-      <div class="feature"><span>🎙</span><h3>${t('Voice note → order')}</h3><p>${t('Urdu, Punjabi, Roman Urdu and bazaar words like “Surf bara” and “laal wali chai”.')}</p></div>
-      <div class="feature"><span>🧠</span><h3>${t('Remembers')}</h3><p>${t('Every correction teaches it the shop’s own words for products.')}</p></div>
-      <div class="feature"><span>✅</span><h3>${t('Owner approval')}</h3><p>${t('No message, reminder or stock change happens without your OK, and every step is logged.')}</p></div>
-      <div class="feature"><span>🔁</span><h3>${t('Reorder reminders')}</h3><p>${t('Learns each shop’s rhythm: “every 8 days, last order 11 days ago”.')}</p></div>
-      <div class="feature"><span>💰</span><h3>${t('Udhaar collection')}</h3><p>${t('Balances, polite reminders and payments by cash, JazzCash or Easypaisa.')}</p></div>
-      <div class="feature"><span>📦</span><h3>${t('Pick list & challan')}</h3><p>${t('One pick list per route for the godown and a printable challan per shop.')}</p></div>
-    </div>
+    <div class="features">${feats.map(([ic, k]) => `<div class="feature"><i class="${ic}" aria-hidden="true"></i><h3>${t(k)}</h3></div>`).join('')}</div>
   </section>
   <section class="aws-strip" dir="ltr">
     <b>${t(live ? 'Live on AWS' : 'Built on AWS')}</b>
     <span>AWS Lambda</span><span>Amazon Bedrock</span><span>DynamoDB</span><span>Amazon S3</span><span>CloudFormation</span><span>IAM</span>
   </section>
-  <p class="small muted" style="text-align:center;margin:18px 0 8px">${t('All shops, prices and orders in the demo are SYNTHETIC.')} · <a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>
-  ${signedIn ? '' : `<div class="row" style="justify-content:center;margin-bottom:28px"><button class="btn primary" id="demoBtn2">${t('Try demo')}</button><a class="btn" href="#/auth/signup">${t('Sign up')}</a></div>`}`;
-  for (const id of ['#demoBtn', '#demoBtn2']) $(id)?.addEventListener('click', async e => { e.target.disabled = true; try { await startDemo(); } catch (err) { toast(err.message); e.target.disabled = false; } });
+  <p class="foot-note"><span>${t('All shops, prices and orders in the demo are SYNTHETIC.')}</span><span>AWSome Build Hackathon 1.0, Karobar, Redefined</span><a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>`;
+  for (const id of ['#demoBtn']) $(id)?.addEventListener('click', async e => { e.target.disabled = true; try { await startDemo(); } catch (err) { toast(err.message); e.target.disabled = false; } });
 }
 
 // ---------------- public: sign in / sign up ----------------
@@ -291,14 +289,14 @@ async function renderStart() {
     ${first ? '' : `<div class="banner warn">${t('This replaces everything in your shop: orders, shops, payments and changes.')}</div>`}
     <div class="start-grid">
       <div class="card start-card">
-        <div class="start-ico">🧪</div>
+        <div class="start-ico"><i class="icon-chemistry" aria-hidden="true"></i></div>
         <h2>${t('Explore with sample data')}</h2>
         <p class="small">${t('Your shop is filled with made-up shops, 5 weeks of past orders, 3 orders waiting for approval and reminders, so you can try every feature.')}</p>
         <ul class="small muted start-list"><li>${t('All data is synthetic and labelled')}</li><li>${t('Only you see it, in your own account')}</li><li>${t('Switch to a fresh shop any time from Today')}</li></ul>
         <button class="btn primary block" id="useSample">${t('Use sample data')}</button>
       </div>
       <div class="card start-card">
-        <div class="start-ico">🏪</div>
+        <div class="start-ico"><i class="icon-basket" aria-hidden="true"></i></div>
         <h2>${t('Start my real shop')}</h2>
         <p class="small">${t('Begin clean: no orders and no sample shops. A shop is added automatically the first time you take its order.')}</p>
         <label class="check small"><input type="checkbox" id="keepCat" checked> ${t('Start with the 40 sample products (edit or delete them in Catalog)')}</label>
@@ -323,28 +321,50 @@ async function renderStart() {
 
 // ---------------- inbox ----------------
 async function renderInbox(filter) {
-  const draw = async () => {
-    const orders = await api('/api/orders');
-    updateBadge();
-    const sets = { waiting: orders.filter(o => WAITING.includes(o.state)), approved: orders.filter(o => ['approved', 'confirmed', 'packed'].includes(o.state)), all: orders };
+  let cache = [];
+  const paint = orders => {
+    cache = orders;
+    const sets = {
+      waiting: orders.filter(o => WAITING.includes(o.state)),
+      approved: orders.filter(o => ['approved', 'confirmed', 'packed'].includes(o.state)),
+      delivered: orders.filter(o => o.state === 'delivered'),
+      all: orders
+    };
     const list = sets[filter] || sets.waiting;
     const sorted = filter === 'waiting' ? [...list].sort((a, b) => (b.state === 'needs_review') - (a.state === 'needs_review') || a.createdAt.localeCompare(b.createdAt)) : list;
     const next = sets.waiting.find(o => o.state !== 'transcribing' && o.state !== 'received');
+    const q = (renderInbox.q || '').trim().toLowerCase();
+    const shown = q ? sorted.filter(o => `${o.shopName} ${o.id} ${o.route || ''} ${o.preview || ''}`.toLowerCase().includes(q)) : sorted;
+    const n = sets.waiting.length;
+    const oldest = n ? Math.round((Date.now() - Math.min(...sets.waiting.map(o => Date.parse(o.createdAt)))) / 60000) : 0;
+    const typing = document.activeElement?.id === 'orderSearch';
+    const caret = typing ? document.activeElement.selectionStart : 0;
     app.innerHTML = `
-      <div class="spread"><div><h1>${t('Inbox')}</h1><p class="sub">${t('Every voice note arrives here as an order. Nothing reaches a customer without your approval.')}</p></div>
-      ${next ? `<a class="btn primary small" href="#/order/${esc(next.id)}">${t('Next order →')}</a>` : ''}</div>
-      <div class="chips">
-        ${[['waiting', `${t('Waiting')} (${sets.waiting.length})`], ['approved', `${t('Approved')} (${sets.approved.length})`], ['all', `${t('All')} (${orders.length})`]]
-          .map(([k, l]) => `<a class="chip ${k === filter ? 'active' : ''}" href="#/inbox/${k}">${l}</a>`).join('')}
-      </div>
-      ${sorted.length ? sorted.map(o => `
-        <a class="card order-card ${o.state}" href="#/order/${esc(o.id)}">
-          <div class="spread"><h3>${esc(o.shopName)}</h3>${stateChip(o.state)}</div>
-          <div class="meta">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)}${o.route ? ' · ' + esc(o.route) : ''}</div>
-          ${o.preview ? `<div class="preview">“${esc(o.preview)}…”</div>` : ''}
-          <div class="counts"><span>${o.items} ${t('items')}</span>${o.unsure ? `<span class="warn">${o.unsure} ${t('to check')}</span>` : ''}${o.total ? `<span>${rs(o.total)}</span>` : ''}${o.error ? `<span class="warn">⚠ ${t('needs typing')}</span>` : ''}${o.retailerReply ? `<span class="warn">💬 ${t('retailer replied')}</span>` : ''}</div>
-        </a>`).join('') : `<div class="empty card"><p><b>${t('No orders waiting.')}</b></p><p class="small">${t('Send a WhatsApp voice note to the sandbox number, or use New order to act as a retailer.')}</p><a class="btn primary small" href="#/new">${t('New order')}</a></div>`}`;
+      <div class="page-head"><h1>${t('Inbox')}</h1>
+        ${next ? `<a class="btn small primary" href="#/order/${esc(next.id)}">${t('Next order')} <i class="icon-arrow-right" aria-hidden="true"></i></a>` : `<a class="btn small primary" href="#/new">${t('New order')}</a>`}</div>
+      <p class="sub">${n ? `${t('Waiting')}: ${n}, ${t('Oldest waiting')}: ${oldest} min` : t('No orders waiting.')}</p>
+      <nav class="chips" aria-label="${t('Inbox')}">${[['waiting', 'Waiting'], ['approved', 'Approved'], ['delivered', 'Delivered'], ['all', 'All']]
+        .map(([k, l]) => `<a href="#/inbox/${k}" class="chip ${k === filter ? 'active' : ''}"${k === filter ? ' aria-current="true"' : ''}>${t(l)} <b>${sets[k].length}</b></a>`).join('')}</nav>
+      ${shown.length ? `<div class="cards sq">${shown.map(o => `
+        <div class="flip ${o.state}"><div class="flip-in">
+          <button type="button" class="face flip-front" aria-label="${esc(o.shopName)}">
+            <span class="spread"><b class="shop">${esc(o.shopName)}</b>${stateChip(o.state)}</span>
+            <span class="meta"><span>${ago(o.createdAt)}</span>${o.route ? `<span>${esc(o.route)}</span>` : ''}<span>${esc(o.id)}</span></span>
+            ${o.items ? `<span class="cstrip" role="img" aria-label="${o.items - o.unsure} / ${o.unsure}">${o.items - o.unsure ? `<i style="--n:${o.items - o.unsure}"></i>` : ''}${o.unsure ? `<i class="warn" style="--n:${o.unsure}"></i>` : ''}</span>` : ''}
+            <span class="counts"><span>${o.items} ${t('items')}</span>${o.unsure ? `<span class="warn">${o.unsure} ${t('to check')}</span>` : ''}${o.error ? `<span class="warn">${t('needs typing')}</span>` : ''}${o.retailerReply ? `<span class="warn">${t('retailer replied')}</span>` : ''}</span>
+          </button>
+          <div class="face flip-back"><h3>${esc(o.shopName)}</h3>
+            <p>${o.total ? `<b class="big">${rs(o.total)}</b><br>` : ''}${o.items} ${t('items')}${o.unsure ? `, ${o.unsure} ${t('to check')}` : ''}</p>
+            <a class="btn small primary" href="#/order/${esc(o.id)}">${t('Open order')} <i class="icon-arrow-right" aria-hidden="true"></i></a></div>
+        </div></div>`).join('')}</div>` : `<div class="empty card"><p><b>${t('No orders waiting.')}</b></p><a class="btn primary small" href="#/new">${t('New order')}</a></div>`}
+      <div class="searchbar dock"><div class="field-wrap"><i class="icon-magnifier" aria-hidden="true"></i>
+        <input type="search" id="orderSearch" dir="auto" placeholder="${t('Search')}" aria-label="${t('Search')}" value="${esc(renderInbox.q || '')}" autocomplete="off"></div></div>`;
+    bindFlips();
+    const box = $('#orderSearch');
+    box.addEventListener('input', () => { renderInbox.q = box.value; paint(cache); });
+    if (typing) { box.focus(); box.setSelectionRange(caret, caret); }
   };
+  const draw = async () => { const orders = await api('/api/orders'); updateBadge(); paint(orders); };
   await draw();
   pollTimer = setInterval(() => currentView === 'inbox' && draw().catch(() => {}), 3000);
 }
@@ -419,7 +439,7 @@ function lineHtml(l) {
     </div>`;
 }
 const calcHtml = pv => pv.productId ? `<span>= <b>${pv.qtyBase}</b> ${esc(pv.baseUnit || '')}${pv.cartonSize > 1 ? ` (carton = ${pv.cartonSize})` : ''}</span><span>${rs(pv.price)} × ${pv.qtyBase} = <b>${rs(pv.lineTotal)}</b></span>` : `<span>${t('Choose a product')}</span>`;
-const stockHtml = pv => pv.shortfall ? `<div class="stockwarn">⚠ ${t('Only')} ${pv.available} ${esc(pv.baseUnit)} ${t('in stock.')}
+const stockHtml = pv => pv.shortfall ? `<div class="stockwarn"><i class="icon-exclamation" aria-hidden="true"></i> ${t('Only')} ${pv.available} ${esc(pv.baseUnit)} ${t('in stock.')}
   <button class="chip" data-act="reduce" data-n="${pv.available}">${t('Make it')} ${pv.available}</button>
   ${pv.substitute ? `<button class="chip" data-act="sub" data-pid="${pv.substitute.productId}">${t('Swap for')} ${esc(pv.substitute.name)}</button>` : ''}</div>` : '';
 function reviewHtml() {
@@ -579,9 +599,9 @@ async function renderNew() {
       <label class="field" for="who">${t('Who is ordering? (sample shop)')}</label>
       <select id="who" dir="ltr">${retailers.map(r => `<option value="${esc(r.phone)}" ${r.shopName.startsWith('Shabbir') ? 'selected' : ''}>${esc(r.shopName)} · ${esc(r.route)}</option>`).join('')}</select>
       <div class="tabs2" style="margin-top:14px">
-        <button class="chip active" data-mode="voice">🎙 ${t('Voice note')}</button>
-        <button class="chip" data-mode="text">⌨ ${t('Type it')}</button>
-        <button class="chip" data-mode="file">📁 ${t('Audio file')}</button>
+        <button class="chip active" data-mode="voice"><i class="icon-microphone" aria-hidden="true"></i> ${t('Voice note')}</button>
+        <button class="chip" data-mode="text"><i class="icon-pencil" aria-hidden="true"></i> ${t('Type it')}</button>
+        <button class="chip" data-mode="file"><i class="icon-folder" aria-hidden="true"></i> ${t('Audio file')}</button>
       </div>
       <div id="modeBody"></div>
     </div>
@@ -633,7 +653,7 @@ async function renderNew() {
     text: () => {
       body.innerHTML = `<label class="field" for="otext">${t('Order (Roman Urdu, Urdu, Hindi or English)')}</label>
         <textarea id="otext" dir="auto" placeholder="do peti tapal danedar, teen darjan lifebuoy…"></textarea>
-        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">${t('🎤 Speak to type')}</button></div>` : ''}
+        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">${t('Speak to type')}</button></div>` : ''}
         <p class="small muted">${t('Samples:')}</p>
         <div class="row">${SAMPLES.map((s, i) => `<button class="chip sample" data-s="${i}" dir="auto">${esc(s.slice(0, 60))}…</button>`).join('')}</div>
         <button class="btn primary block" id="sendText" style="margin-top:12px">${t('Send order →')}</button>`;
@@ -641,7 +661,7 @@ async function renderNew() {
       body.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) $('#otext').value = SAMPLES[b.dataset.s]; });
       let dictT = null;
       $('#dictBtn')?.addEventListener('click', () => {
-        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = t('🎤 Speak to type'); return; }
+        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = t('Speak to type'); return; }
         const before = $('#otext').value ? $('#otext').value + ' ' : '';
         dictT = startDictation($('#dictLang').value, all => ($('#otext').value = before + all));
         if (dictT) $('#dictBtn').textContent = t('⏹ Stop');
@@ -678,8 +698,8 @@ async function renderPicklist(routeName) {
   const routes = [...new Set(retailers.map(r => r.route))].sort();
   const pl = await api('/api/picklist' + (routeName ? `?route=${encodeURIComponent(routeName)}` : ''));
   app.innerHTML = `
-    <div class="spread"><div><h1>${t('Pick list')}</h1><p class="sub">${t('Approved orders, ready for packing.')} ${esc(routeName || t('All routes'))}</p></div>
-      <button class="btn small no-print" onclick="window.print()">${t('Print')}</button></div>
+    <div class="page-head"><h1>${t('Pick list')}</h1><button class="btn small primary no-print" onclick="window.print()">${t('Print')}</button></div>
+    <p class="sub">${esc(routeName || t('All routes'))}</p>
     <div class="chips no-print">
       <a class="chip ${!routeName ? 'active' : ''}" href="#/picklist">${t('All')}</a>
       ${routes.map(r => `<a class="chip ${r === routeName ? 'active' : ''}" href="#/picklist/${encodeURIComponent(r)}">${esc(r)}</a>`).join('')}
@@ -691,13 +711,13 @@ async function renderPicklist(routeName) {
     </table></div>
     <div class="row no-print" style="margin-bottom:8px"><button class="btn small" id="allPacked">${t('Mark all packed')}</button></div>
     <h2>${t('Challans')} (${pl.orders.length})</h2>
-    ${pl.orders.map(o => `<div class="card challan">
-      <div class="spread"><div><b>${esc(o.shopName)}</b><div class="small muted">${esc(o.id)} · <span dir="ltr">${esc(o.retailerPhone)}</span> · ${esc(o.route)}</div></div><div class="small muted">${esc(me?.business || '')}<br>${new Date().toLocaleDateString()}</div></div>
+    <div class="cards">${pl.orders.map(o => `<div class="card challan">
+      <div class="spread"><div><b>${esc(o.shopName)}</b><div class="head-meta" style="margin:0"><span>${esc(o.id)}</span><span dir="ltr">${esc(o.retailerPhone)}</span><span>${esc(o.route)}</span></div></div><div class="small muted">${esc(me?.business || '')}<br>${new Date().toLocaleDateString()}</div></div>
       <table style="margin-top:8px"><thead><tr><th>${t('Item')}</th><th class="num">${t('Qty')}</th><th class="num">${t('Rate')}</th><th class="num">${t('Amount')}</th></tr></thead>
       <tbody>${o.lines.map(l => `<tr><td dir="ltr">${esc(l.productName)}</td><td class="num">${l.qtyBase} ${esc(l.baseUnit)}</td><td class="num">${rs(l.price)}</td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><th colspan="3">${t('Total')}</th><th class="num">${rs(o.total)}</th></tr></tfoot></table>
-      <p class="small muted">${t('Received by')}: ____________ · SYNTHETIC DEMO DATA</p>
-    </div>`).join('')}` : `<div class="empty card">${t('No approved orders yet.')}</div>`}`;
+      <p class="small muted">${t('Received by')}: ____________</p>
+    </div>`).join('')}</div>` : `<div class="empty card">${t('No approved orders yet.')}</div>`}`;
   $('#allPacked')?.addEventListener('click', async () => {
     for (const o of pl.orders) await api(`/api/orders/${encodeURIComponent(o.id)}/status`, { method: 'POST', body: { state: 'packed' } }).catch(() => {});
     toast(`${pl.orders.length} ${t('orders packed')}`); renderPicklist(routeName);
@@ -737,21 +757,27 @@ async function renderCatalog() {
   await refreshProducts();
   const aliases = await api('/api/aliases');
   const learned = aliases.filter(a => a.addedBy !== 'seed');
-  const low = products.filter(p => p.stock < p.cartonSize).length;
+  const low = products.filter(p => p.stock < p.cartonSize * 3).length;
+  const cartons = p => p.stock / (p.cartonSize || 1);
+  const pcard = p => {
+    const c = cartons(p), tone = c < 1 ? 'red' : c < 3 ? 'amber' : 'sage';
+    return `<div class="card pcard tone-${tone}" data-row="${esc(p.id)}" data-low="${p.stock < p.cartonSize * 3 ? 1 : 0}" data-q="${esc((p.name + ' ' + (p.brand || '') + ' ' + (p.keywords || []).join(' ')).toLowerCase())}">
+      <div class="spread"><b class="pname" dir="ltr">${esc(p.name)}</b>
+        <span class="p-act"><button class="round-btn sm" data-edit="${esc(p.id)}" aria-label="${t('Edit')} ${esc(p.name)}"><i class="icon-pencil" aria-hidden="true"></i></button>
+        <button class="round-btn sm" data-delp="${esc(p.id)}" aria-label="${t('Delete')} ${esc(p.name)}"><i class="icon-trash" aria-hidden="true"></i></button></span></div>
+      <div class="hb-t" data-tip="${esc(p.name)}: ${Math.round(c * 10) / 10} peti"><i style="--w:${Math.min(100, c / 10 * 100).toFixed(1)}%"></i></div>
+      <div class="p-fields">
+        <label class="field">${t('Price')} <span class="muted">/${esc(p.unit)}</span><input class="mono" type="number" min="0" value="${p.price}" data-price-id="${esc(p.id)}"></label>
+        <label class="field">${t('Stock')}<input class="mono" type="number" min="0" value="${p.stock}" data-stock-id="${esc(p.id)}"></label>
+      </div></div>`;
+  };
   app.innerHTML = `
-    <h1>${t('Catalog')}</h1>
-    <p class="sub">${t('Products, stock and the names customers use for them. Every correction teaches a new name.')}</p>
-    <div class="spread" style="margin-top:6px"><h2 style="margin:0">${t('Products')} (${products.length})${low ? ` · <span style="color:var(--red)">${low} ${t('low stock')}</span>` : ''}</h2>
-      <button class="btn primary small" id="addProduct">+ ${t('Add product')}</button></div>
-    <input type="search" id="catSearch" dir="auto" placeholder="${t('Search products…')}" value="${esc(catalogQuery)}" style="margin:10px 0">
-    <div class="card table-wrap"><table>
-      <thead><tr><th>${t('Product')}</th><th class="num">${t('Price')}</th><th class="num">${t('Carton')}</th><th class="num">${t('Stock')}</th><th></th></tr></thead>
-      <tbody id="prodRows">${products.map(p => `<tr data-row="${esc(p.id)}" data-q="${esc((p.name + ' ' + (p.brand || '') + ' ' + (p.keywords || []).join(' ')).toLowerCase())}"><td dir="ltr">${esc(p.name)}<div class="small muted">${esc(p.id)} · ${esc((p.keywords || []).join(', '))}</div></td>
-        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.price}" data-price-id="${esc(p.id)}" aria-label="Price ${esc(p.name)}"><div class="small muted">/${esc(p.unit)}</div></td><td class="num">${p.cartonSize}</td>
-        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.stock}" data-stock-id="${esc(p.id)}" aria-label="Stock ${esc(p.name)}" ${p.stock < p.cartonSize ? 'style="border-color:var(--red)"' : ''}></td>
-        <td class="num" style="white-space:nowrap"><button class="btn small ghost" data-edit="${esc(p.id)}" aria-label="${t('Edit')} ${esc(p.name)}">✎</button><button class="btn small ghost" data-delp="${esc(p.id)}" aria-label="${t('Delete')} ${esc(p.name)}">🗑</button></td></tr>`).join('')}</tbody>
-    </table></div>
-    <h2>${t('Nicknames')} (${aliases.length}) · ${learned.length} ${t('learned')}</h2>
+    <div class="page-head"><h1>${t('Catalog')}</h1><button class="btn primary small" id="addProduct">+ ${t('Add product')}</button></div>
+    <div class="chips"><button class="chip active" data-stockf="all">${t('All')} <b>${products.length}</b></button><button class="chip" data-stockf="low">${t('low stock')} <b>${low}</b></button></div>
+    <div class="searchbar"><div class="field-wrap"><i class="icon-magnifier" aria-hidden="true"></i>
+      <input type="search" id="catSearch" dir="auto" placeholder="${t('Search products…')}" value="${esc(catalogQuery)}" autocomplete="off"></div></div>
+    <div class="cards" id="prodRows">${products.map(pcard).join('')}</div>
+    <h2>${t('Nicknames')} (${aliases.length}), ${learned.length} ${t('learned')}</h2>
     <div class="card">
       <div class="row" style="align-items:stretch">
         <input type="text" id="aliasText" dir="auto" placeholder="e.g. laal dabba chai" style="flex:1;min-width:160px">
@@ -761,11 +787,13 @@ async function renderCatalog() {
       <div class="table-wrap" style="margin-top:10px"><table>
         <thead><tr><th>${t('Customer says')}</th><th>${t('Means')}</th><th>${t('Source')}</th><th></th></tr></thead>
         <tbody>${aliases.map(a => `<tr class="${a.addedBy !== 'seed' ? 'alias-new' : ''}"><td dir="auto"><b>${esc(a.text)}</b></td><td dir="ltr">${esc(productById[a.productId]?.name || a.productId)}</td>
-          <td class="small muted">${a.addedBy === 'seed' ? t('seed') : `${t('learned')}${a.fromOrder ? ' · ' + esc(a.fromOrder) : ''}`}</td>
-          <td><button class="btn small ghost" data-del="${esc(a.text)}" aria-label="Delete">×</button></td></tr>`).join('')}</tbody>
+          <td class="small muted">${a.addedBy === 'seed' ? t('seed') : `${t('learned')}${a.fromOrder ? ', ' + esc(a.fromOrder) : ''}`}</td>
+          <td><button class="btn small ghost" data-del="${esc(a.text)}" aria-label="${t('Delete')}"><i class="icon-close" aria-hidden="true"></i></button></td></tr>`).join('')}</tbody>
       </table></div>
     </div>`;
-  const filter = () => { const q = catalogQuery.trim().toLowerCase(); $$('[data-row]').forEach(r => { r.hidden = q && !r.dataset.q.includes(q); }); };
+  let lowOnly = false;
+  const filter = () => { const q = catalogQuery.trim().toLowerCase(); $$('[data-row]').forEach(r => { r.hidden = (q && !r.dataset.q.includes(q)) || (lowOnly && r.dataset.low === '0'); }); };
+  $$('[data-stockf]').forEach(b => b.addEventListener('click', () => { lowOnly = b.dataset.stockf === 'low'; $$('[data-stockf]').forEach(x => x.classList.toggle('active', x === b)); filter(); }));
   filter();
   $('#catSearch').addEventListener('input', e => { catalogQuery = e.target.value; filter(); });
   $('#addProduct').addEventListener('click', async () => { if (await productDialog()) renderCatalog(); });
@@ -788,35 +816,53 @@ async function renderCatalog() {
 
 // ---------------- today ----------------
 async function renderToday() {
-  const [s, rets, auditRows] = await Promise.all([api('/api/stats'), api('/api/retailers'), api('/api/audit')]);
+  const [s, rets, auditRows, hist] = await Promise.all([api('/api/stats'), api('/api/retailers'), api('/api/audit'), api('/api/orders?history=1')]);
   const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${t(k)}</div></div>`;
+  const DAY = 864e5, N = 14, DONE = ['approved', 'confirmed', 'packed', 'delivered'];
+  const days = Array.from({ length: N }, (_, i) => {
+    const d = new Date(Date.now() - (N - 1 - i) * DAY);
+    return { key: d.toISOString().slice(0, 10), label: String(d.getUTCDate()), long: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }), value: 0, count: 0, orders: [] };
+  });
+  const byKey = Object.fromEntries(days.map(d => [d.key, d]));
+  hist.filter(o => DONE.includes(o.state)).forEach(o => { const d = byKey[o.createdAt.slice(0, 10)]; if (d) { d.value += o.total || 0; d.count++; d.orders.push(o); } });
+  days.forEach(d => { d.text = rs(d.value); });
+  const sum = days.reduce((n, d) => n + d.value, 0);
+  const detail = d => `<b>${esc(d.long)}</b>, ${d.count} ${t('orders')}, ${rs(d.value)}`
+    + (d.orders.length ? `<div class="chips">${d.orders.map(o => `<a class="chip" href="#/retailer/${encodeURIComponent(o.retailerPhone)}">${esc(o.shopName)} <b>${rs(o.total)}</b></a>`).join('')}</div>` : '');
+  const owing = rets.filter(r => r.udhaarBalance > 0).sort((a, b) => b.udhaarBalance - a.udhaarBalance).slice(0, 8);
+  const top = owing[0]?.udhaarBalance || 1;
+  const first = ([...days].reverse().find(d => d.count) || days[N - 1]).key;
   app.innerHTML = `
-    <h1>${t('Today at a glance')}</h1>
-    <p class="sub">${t('Orders, time saved and stock in one view.')}</p>
-    <div class="tiles">
-      ${tile(s.waiting, 'Orders waiting for you')}
-      ${tile(s.waiting ? s.oldestWaitingMin + ' min' : '—', 'Oldest waiting')}
-      ${tile(s.todayOrders, 'Orders today')}
-      ${tile(rs(s.todayValue), 'Approved value today')}
-      ${tile(s.avgMinutesToApprove ?? '—', 'Avg minutes, note → approved')}
-      ${tile(s.lineAccuracy != null ? s.lineAccuracy + '%' : '—', 'Lines approved without edits')}
-      ${tile(s.aliasesLearned, 'Nicknames learned')}
-      ${tile(s.deliveredToday, 'Delivered today')}
-      ${tile(s.lowStock.length, 'Low-stock items')}
+    <div class="page-head"><h1>${t('Today')}</h1></div>
+    <div class="tiles four">
+      ${tile(s.waiting, 'Orders waiting for you')}${tile(s.todayOrders, 'Orders today')}
+      ${tile(s.avgMinutesToApprove ?? '—', 'Avg minutes, note → approved')}${tile(s.lineAccuracy != null ? s.lineAccuracy + '%' : '—', 'Lines approved without edits')}
+    </div>
+    <div class="today-grid">
+    <div class="card chart-card">
+      <div class="chart-head"><h2 style="margin:0">${t('Approved value today')}, ${N}</h2><span class="total">${rs(sum)}</span></div>
+      ${bars(days, { selected: first, title: 'Approved sales per day' })}
+      <div class="day-detail" id="dayDetail" aria-live="polite">${detail(byKey[first])}</div>
+    </div>
+    <div>
+    <h2 class="tg-h">${t('Retailers and udhaar')}</h2>
+    <div class="card">${owing.length ? owing.map(r => hbar({ label: r.shopName, sub: r.route, value: rs(r.udhaarBalance), pct: r.udhaarBalance / top * 100, tone: r.udhaarBalance >= 5000 ? 'coral' : 'sage', href: `#/retailer/${encodeURIComponent(r.phone)}`, tip: `${r.shopName}, ${rs(r.udhaarBalance)}` })).join('') : `<div class="empty">${t('No old balances.')}</div>`}</div>
+    </div>
     </div>
     ${s.lowStock.length ? `<h2>${t('Low stock')}</h2><div class="card">${s.lowStock.map(p => `<div class="spread"><span dir="ltr">${esc(p.name)}</span><b class="mono">${p.stock} ${esc(p.unit)}</b></div>`).join('')}</div>` : ''}
-    <h2>${t('Retailers and udhaar')}</h2>
-    <div class="card table-wrap"><table><thead><tr><th>${t('Shop')}</th><th>${t('Route')}</th><th class="num">${t('Balance')}</th></tr></thead>
-      <tbody>${rets.sort((a, b) => b.udhaarBalance - a.udhaarBalance).map(r => `<tr><td><a href="#/retailer/${encodeURIComponent(r.phone)}">${esc(r.shopName)}</a>${r.isNew ? ` <span class="state needs_review">${t('new')}</span>` : ''}</td><td>${esc(r.route)}</td><td class="num">${rs(r.udhaarBalance)}</td></tr>`).join('')}</tbody></table></div>
-    <h2>${t('Recent activity')}</h2>
-    <div class="card"><ul class="timeline">${auditRows.slice(0, 15).map(a => `<li><a href="#/order/${encodeURIComponent(a.orderId)}">${esc(a.orderId)}</a> · <b>${esc(stateLabel(a.state))}</b> · ${esc(a.actor)} · ${ago(a.at)}</li>`).join('') || `<li>${t('Nothing yet')}</li>`}</ul></div>
-    <div class="card small" style="margin-top:12px">${t('Signed in as')} <b>${esc(me?.name || '')}</b> · ${esc(me?.business || '')}</div>
+    <details class="card"><summary><b>${t('Recent activity')}</b></summary>
+      <ul class="timeline" style="margin-top:12px">${auditRows.slice(0, 15).map(a => `<li><a href="#/order/${encodeURIComponent(a.orderId)}">${esc(a.orderId)}</a> <b>${esc(stateLabel(a.state))}</b>, ${esc(a.actor)}, ${ago(a.at)}</li>`).join('') || `<li>${t('Nothing yet')}</li>`}</ul></details>
+    <div class="card small">${t('Signed in as')} <b>${esc(me?.name || '')}</b>, ${esc(me?.business || '')}</div>
     <div class="row" style="margin-top:12px">
       <button class="btn small no-print" id="logout">${t('Logout')}</button>
       ${!me?.demo ? `<a class="btn small no-print" href="#/start">${t(me?.setup === 'sample' ? 'Switch to a fresh shop' : 'Start over / sample data')}</a>` : ''}
       ${cfg.allowReset ? `<button class="btn danger small no-print" id="reset">${t('Reset data')}</button>` : ''}
     </div>
-    <p class="small muted" dir="ltr">AWS region ${esc(cfg.region)} · store ${esc(cfg.store)} · synthetic data</p>`;
+    <p class="small muted" dir="ltr">${esc(cfg.region)}, ${esc(cfg.store)}</p>`;
+  const svg = $('.bars');
+  const pick = key => { $$('.bars .col').forEach(g => g.classList.toggle('on', g.querySelector('.hit').dataset.day === key)); $('#dayDetail').innerHTML = detail(byKey[key]); };
+  svg.addEventListener('click', e => { const h = e.target.closest('.hit'); if (h) pick(h.dataset.day); });
+  svg.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('hit')) { e.preventDefault(); pick(e.target.dataset.day); } });
   $('#logout').addEventListener('click', logout);
   $('#reset')?.addEventListener('click', async () => {
     if (!(await confirmDialog(t('Reset this shop’s data?'), `<p>${t('All orders, learned nicknames and stock changes go back to the starting sample data. This cannot be undone.')}</p>`, t('Reset')))) return;
@@ -845,7 +891,7 @@ async function renderRetailer(phone) {
     <h2>${t('Orders')} (${d.orders.length})</h2>
     ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} ${t('items')}${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || `<p class="muted">${t('No orders yet.')}</p>`}
     <h2>${t('WhatsApp messages')}</h2>
-    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? '🎙 ' + t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.sid ? ' · ' + t('Sent via WhatsApp') : m.direction === 'out' ? ' · ' + t('via WhatsApp button') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
+    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.sid ? ' · ' + t('Sent via WhatsApp') : m.direction === 'out' ? ' · ' + t('via WhatsApp button') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
   $('#payR').addEventListener('click', async () => { if (await paymentDialog(r.phone, r.shopName, r.udhaarBalance)) renderRetailer(phone); });
   $('#saveR').addEventListener('click', async () => {
     await api(`/api/retailers/${encodeURIComponent(phone)}`, { method: 'PATCH', body: { shopName: $('#rName').value, owner: $('#rOwner').value, route: $('#rRoute').value } });
@@ -900,42 +946,48 @@ async function renderGrowth() {
   const g = await updateGrowthBadge() || await api('/api/growth');
   const dueR = g.reorders.filter(x => !x.contactedRecently);
   const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${t(k)}</div></div>`;
-  const unitW = u => ({ carton: 'peti', darjan: 'darjan', dabba: 'dabba', kg: 'kg', litre: 'litre' }[u] || 'pc');
+  const maxD = Math.max(1, ...g.reorders.map(x => Math.max(x.daysSince, x.intervalDays))) * 1.1;
+  const maxU = Math.max(1, ...g.udhaar.map(x => x.balance));
   app.innerHTML = `
-    <h1>${t('Reminders')}</h1>
-    <p class="sub">${t('Based on each shop’s own ordering: who is due to reorder and who owes money. You review and approve every message.')}</p>
+    <div class="page-head"><h1>${t('Reminders')}</h1></div>
     <div class="tiles">
       ${tile(dueR.length, 'Shops due to reorder')}
       ${tile(rs(g.dueValue), 'Expected value of those orders')}
       ${tile(rs(g.udhaarTotal), 'Udhaar to collect (7+ days)')}
     </div>
     <h2>${t('Time to reorder')} (${g.reorders.length})</h2>
-    ${g.reorders.length ? g.reorders.map((x, i) => `
-      <div class="card">
-        <div class="spread"><div><b>${esc(x.shopName)}</b><div class="small muted">${esc(x.route)} · ${t('every ~{d} days', { d: x.intervalDays })} · ${t('last order {d} days ago', { d: Math.floor(x.daysSince) })}${x.overdueDays > 0 ? ` · <b style="color:var(--amber)">${t('{d} days late', { d: Math.ceil(x.overdueDays) })}</b>` : ''}</div></div>
-          ${x.contactedRecently ? `<span class="state approved">${t('Sent')}</span>` : `<span class="state needs_review">${t('Due')}</span>`}</div>
-        <ul class="small" dir="ltr" style="margin:8px 0;padding-inline-start:18px">${x.items.map(it => `<li>${esc(it.qty)} ${unitW(it.unit)} ${esc(it.name)} <span class="muted">· ${it.timesOrdered}/${x.pastOrders}${it.stock < it.qtyBase ? ` · <b style="color:var(--red)">${t('low stock')}</b>` : ''}</span></li>`).join('')}</ul>
-        <div class="spread"><span class="small muted">${t('Estimated')} <b>${rs(x.estTotal)}</b> · ${x.pastOrders} ${t('past orders')}</span>
-          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-reorder="${i}">${t(x.contactedRecently ? 'Send again' : 'See message')}</button></div>
-      </div>`).join('') : `<div class="empty card">${t('No shop is due to reorder right now.')}</div>`}
+    ${g.reorders.length ? `<p class="key"><span><i></i>${t('days since')}</span><span><i class="tick"></i>${t('usual rhythm')}</span><span><i class="late"></i>${t('late')}</span></p><div class="cards sq">` + g.reorders.map((x, i) => {
+      const late = x.overdueDays > 0;
+      return `<div class="flip"><div class="flip-in">
+        <button type="button" class="face flip-front" aria-label="${esc(x.shopName)}">
+          <span class="hb-l"><b>${esc(x.shopName)}</b><small>${esc(x.route)}${x.contactedRecently ? ', ' + t('Sent') : ''}</small></span>
+          ${track(x.daysSince, x.intervalDays, maxD)}
+          <span class="hb-v">${rs(x.estTotal)}${late ? `<small>${t('{d} days late', { d: Math.ceil(x.overdueDays) })}</small>` : ''}</span></button>
+        <div class="face flip-back"><h3>${esc(x.shopName)}</h3>
+          <p>${t('every ~{d} days', { d: x.intervalDays })}<br>${t('last order {d} days ago', { d: Math.floor(x.daysSince) })}${late ? `<br>${t('{d} days late', { d: Math.ceil(x.overdueDays) })}` : ''}</p>
+          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-reorder="${i}">${t(x.contactedRecently ? 'Send again' : 'See message')}</button></div></div></div>`;
+    }).join('') + '</div>' : `<div class="empty card">${t('No shop is due to reorder right now.')}</div>`}
     <h2>${t('Udhaar collection')} (${g.udhaar.length})</h2>
-    ${g.udhaar.length ? g.udhaar.map((x, i) => `
-      <div class="card">
-        <div class="spread"><div><a href="#/retailer/${encodeURIComponent(x.phone)}"><b>${esc(x.shopName)}</b></a><div class="small muted">${esc(x.route)} · ${x.daysSincePayment != null ? t('last payment {d} days ago', { d: x.daysSincePayment }) : t('no payment recorded')}</div></div>
-          <div class="total" style="font-size:18px">${rs(x.balance)}</div></div>
-        <div class="row" style="margin-top:10px;justify-content:flex-end">
-          <button class="btn small" data-pay="${i}">${t('Record payment')}</button>
-          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-udhaar="${i}">${t(x.contactedRecently ? 'Remind again' : 'Remind')}</button>
-        </div>
-      </div>`).join('') : `<div class="empty card">${t('No old balances.')}</div>`}
-    ${g.sent.length ? `<h2>${t('Sent recently')}</h2><div class="card"><ul class="timeline">${g.sent.map(n => `<li><b>${esc(n.shopName)}</b> · ${t(n.type === 'reorder' ? 'reorder' : 'balance')} · ${ago(n.at)}${n.simulated ? ' · ' + t('simulated') : ''}</li>`).join('')}</ul></div>` : ''}
-    <p class="small muted">${t('Reorder timing comes from each shop’s past orders. A shop is not suggested again for 3 days after a message.')}</p>`;
+    ${g.udhaar.length ? `<div class="card">${g.udhaar.map((x, i) => `
+      <div class="hb ur" data-tip="${esc(x.shopName)}, ${rs(x.balance)}">
+        <a class="hb-l" href="#/retailer/${encodeURIComponent(x.phone)}"><b>${esc(x.shopName)}</b><small>${x.daysSincePayment != null ? t('last payment {d} days ago', { d: x.daysSincePayment }) : t('no payment recorded')}</small></a>
+        <span class="hb-v">${rs(x.balance)}</span>
+        <span class="ur-act">
+          <button class="round-btn sm" data-pay="${i}" aria-label="${t('Record payment')}: ${esc(x.shopName)}"><i class="icon-wallet" aria-hidden="true"></i></button>
+          <button class="round-btn sm" data-udhaar="${i}" aria-label="${t(x.contactedRecently ? 'Remind again' : 'Remind')}: ${esc(x.shopName)}"><i class="icon-paper-plane" aria-hidden="true"></i></button>
+        </span>
+        <span class="hb-t"><i style="--w:${(x.balance / maxU * 100).toFixed(1)}%"></i></span>
+      </div>`).join('')}</div>` : `<div class="empty card">${t('No old balances.')}</div>`}
+    ${g.sent.length ? `<h2>${t('Sent recently')}</h2><div class="card"><ul class="timeline">${g.sent.map(n => `<li><b>${esc(n.shopName)}</b>, ${t(n.type === 'reorder' ? 'reorder' : 'balance')}, ${ago(n.at)}${n.simulated ? ', ' + t('simulated') : ''}</li>`).join('')}</ul></div>` : ''}`;
+  bindFlips();
   $$('[data-reorder]').forEach(b => b.addEventListener('click', async () => { if (await editAndSend('reorder', g.reorders[b.dataset.reorder])) renderGrowth(); }));
   $$('[data-udhaar]').forEach(b => b.addEventListener('click', async () => { if (await editAndSend('udhaar', g.udhaar[b.dataset.udhaar])) renderGrowth(); }));
   $$('[data-pay]').forEach(b => b.addEventListener('click', async () => { const x = g.udhaar[b.dataset.pay]; if (await paymentDialog(x.phone, x.shopName, x.balance)) renderGrowth(); }));
 }
 
 // ---------------- boot ----------------
+initTips();
+$('#navLogout').addEventListener('click', e => { e.preventDefault(); logout(); });
 $('#brandLogo').innerHTML = LOGO(34);
 $('#langBtn').addEventListener('click', () => { setLang(lang === 'ur' ? 'en' : 'ur'); route(); });
 $('#demoBar button').addEventListener('click', () => { logout(); location.hash = '#/auth/signup'; });
