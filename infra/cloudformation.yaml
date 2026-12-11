@@ -95,7 +95,7 @@ Resources:
                   - !GetAtt AudioBucket.Arn
                   - !Sub '${AudioBucket.Arn}/*'
               - Effect: Allow
-                Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:DescribeTable]
+                Action: [dynamodb:Query, dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:BatchWriteItem, dynamodb:DescribeTable]
                 Resource: !GetAtt OrdersTable.Arn
               - Effect: Allow
                 Action: [transcribe:StartTranscriptionJob, transcribe:GetTranscriptionJob, transcribe:CreateVocabulary, transcribe:GetVocabulary]

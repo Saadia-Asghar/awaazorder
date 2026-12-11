@@ -179,7 +179,7 @@ function unitWord(l) {
 const qtyText = q => (Number.isInteger(q) ? String(q) : String(q).replace(/\.0+$/, ''));
 
 export async function buildMessage(order, lines, retailer) {
-  const business = (await import('./store.js')).loadSeed().business;
+  const bizName = await (await import('./auth.js')).businessName();
   const total = lines.reduce((s, l) => s + l.lineTotal, 0);
   const name = retailer?.owner ? `${retailer.owner} bhai` : 'bhai';
   const rows = lines.map(l => `• ${qtyText(l.qty)} ${unitWord(l)} ${l.productName} — ${rs(l.lineTotal)}`);
@@ -194,7 +194,7 @@ export async function buildMessage(order, lines, retailer) {
   ];
   if (order.notes) parts.push(`Note: ${order.notes}`);
   if (retailer && retailer.udhaarBalance) parts.push(`Pichla baqaya: ${rs(retailer.udhaarBalance)}`);
-  parts.push('', `Shukriya — ${business.name.replace(' (SYNTHETIC)', '')}`, '(Demo: synthetic data)');
+  parts.push('', `Shukriya — ${bizName}`, '(Demo: synthetic data)');
   return { body: parts.join('\n'), total };
 }
 
@@ -311,6 +311,21 @@ export async function setStatus(id, state, actor = 'owner') {
   }
   await setState(order, state, actor);
   return order;
+}
+
+// ---------- demo inbox: a few incoming sample orders so visitors see the workflow straight away ----------
+export async function seedDemoInbox() {
+  const samples = [
+    ['+923000000101', 'Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy, aur Dalda paanch kilo kal subah bhej do'],
+    ['+923000000105', 'Assalam o alaikum bhai, 2 carton Olpers, 5 packet Shan biryani masala aur 10 kilo cheeni'],
+    ['+923000000109', 'حاجی صاحب، تین درجن لکس صابن، ایک پیٹی کنور نوڈلز اور دو بوتل روح افزا']
+  ];
+  const out = [];
+  for (const [phone, text] of samples) {
+    const o = await createOrder({ phone, source: 'web-text', text });
+    out.push(o.id);
+  }
+  return out;
 }
 
 // ---------- views ----------

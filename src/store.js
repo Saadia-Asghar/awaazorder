@@ -2,7 +2,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { config } from './config.js';
+
+// ---- multi-account: every request runs with a tenant; the shared demo shop uses the original (unprefixed) keys
+export const tenantCtx = new AsyncLocalStorage();
+export const DEMO_TENANT = 'demo';
+export const currentTenant = () => tenantCtx.getStore()?.tenant || DEMO_TENANT;
+export const withTenant = (tenant, fn) => tenantCtx.run({ tenant }, fn);
+const GLOBAL = new Set(['accounts', 'system']);
+const phys = col => (GLOBAL.has(col) || currentTenant() === DEMO_TENANT ? col : `${currentTenant()}#${col}`);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = path.join(__dirname, '..', 'data');
@@ -10,7 +19,7 @@ const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SEED_FILE = path.join(DATA_DIR, 'seed.json');
 
 export const COLLECTIONS = ['products', 'aliases', 'retailers', 'orders', 'audit', 'messages', 'payments', 'nudges'];
-const KEY = { products: 'id', aliases: 'text', retailers: 'phone', orders: 'id', audit: 'id', messages: 'id', payments: 'id', nudges: 'id' };
+const KEY = { products: 'id', aliases: 'text', retailers: 'phone', orders: 'id', audit: 'id', messages: 'id', payments: 'id', nudges: 'id', accounts: 'id', system: 'id', profile: 'id' };
 
 export function loadSeed() {
   return JSON.parse(fs.readFileSync(SEED_FILE, 'utf8'));
@@ -54,16 +63,16 @@ export function generateHistory(products, retailers, nowMs = Date.now()) {
   return orders;
 }
 
-export function seedRecords() {
+export function seedRecords({ history = true } = {}) {
   const seed = loadSeed();
   const nowMs = Date.now();
   const products = seed.products.map(p => ({ ...p, synthetic: true }));
-  const retailers = seed.retailers.map((r, i) => ({ ...r, synthetic: true, lastPaymentAt: r.udhaarBalance ? new Date(nowMs - (6 + i * 3) * DAY).toISOString() : null }));
+  const retailers = seed.retailers.map((r, i) => ({ ...r, synthetic: true, udhaarBalance: history ? r.udhaarBalance : 0, lastPaymentAt: history && r.udhaarBalance ? new Date(nowMs - (6 + i * 3) * DAY).toISOString() : null }));
   return {
     products,
     aliases: seed.aliases.map(a => ({ ...a, text: a.text.toLowerCase(), addedBy: 'seed', timesUsed: 0 })),
     retailers,
-    orders: generateHistory(products, retailers, nowMs),
+    orders: history ? generateHistory(products, retailers, nowMs) : [],
     audit: [],
     messages: [],
     payments: [],
@@ -74,28 +83,27 @@ export function seedRecords() {
 class LocalStore {
   constructor() {
     this.kind = 'local';
-    if (!fs.existsSync(DB_FILE)) this.reset();
-    this.db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    for (const c of COLLECTIONS) this.db[c] ||= {};
+    this.db = fs.existsSync(DB_FILE) ? JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) : {};
+    if (!this.db.products) this.seedSync(seedRecords());
   }
   save() {
     const tmp = DB_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.db, null, 1));
     fs.renameSync(tmp, DB_FILE);
   }
-  reset() {
-    const recs = seedRecords();
-    this.db = {};
+  seedSync(recs) {
     for (const c of COLLECTIONS) {
-      this.db[c] = {};
-      for (const r of recs[c]) this.db[c][r[KEY[c]]] = r;
+      this.db[phys(c)] = {};
+      for (const r of recs[c] || []) this.db[phys(c)][r[KEY[c]]] = r;
     }
     this.save();
   }
-  async all(col) { return Object.values(this.db[col] || {}); }
-  async get(col, id) { return this.db[col]?.[id] || null; }
-  async put(col, obj) { this.db[col][obj[KEY[col]]] = obj; this.save(); return obj; }
-  async del(col, id) { delete this.db[col][id]; this.save(); }
+  async reset(opts) { this.seedSync(seedRecords(opts)); }
+  async all(col) { return Object.values(this.db[phys(col)] || {}); }
+  async get(col, id) { return this.db[phys(col)]?.[id] || null; }
+  async put(col, obj) { (this.db[phys(col)] ||= {})[obj[KEY[col]]] = obj; this.save(); return obj; }
+  async putMany(col, objs) { const t = (this.db[phys(col)] ||= {}); for (const o of objs) t[o[KEY[col]]] = o; this.save(); }
+  async del(col, id) { if (this.db[phys(col)]) delete this.db[phys(col)][id]; this.save(); }
 }
 
 class DynamoStore {
@@ -119,7 +127,7 @@ class DynamoStore {
       const res = await this.doc.send(new this.lib.QueryCommand({
         TableName: config.dynamoTable,
         KeyConditionExpression: 'pk = :pk',
-        ExpressionAttributeValues: { ':pk': col },
+        ExpressionAttributeValues: { ':pk': phys(col) },
         ExclusiveStartKey
       }));
       for (const it of res.Items || []) out.push(it.data);
@@ -129,22 +137,39 @@ class DynamoStore {
   }
   async get(col, id) {
     await this.ready;
-    const res = await this.doc.send(new this.lib.GetCommand({ TableName: config.dynamoTable, Key: { pk: col, sk: String(id) } }));
+    const res = await this.doc.send(new this.lib.GetCommand({ TableName: config.dynamoTable, Key: { pk: phys(col), sk: String(id) } }));
     return res.Item ? res.Item.data : null;
   }
   async put(col, obj) {
     await this.ready;
-    await this.doc.send(new this.lib.PutCommand({ TableName: config.dynamoTable, Item: { pk: col, sk: String(obj[KEY[col]]), data: obj } }));
+    await this.doc.send(new this.lib.PutCommand({ TableName: config.dynamoTable, Item: { pk: phys(col), sk: String(obj[KEY[col]]), data: obj } }));
     return obj;
   }
   async del(col, id) {
     await this.ready;
-    await this.doc.send(new this.lib.DeleteCommand({ TableName: config.dynamoTable, Key: { pk: col, sk: String(id) } }));
+    await this.doc.send(new this.lib.DeleteCommand({ TableName: config.dynamoTable, Key: { pk: phys(col), sk: String(id) } }));
   }
-  async reset() {
-    for (const c of COLLECTIONS) for (const r of await this.all(c)) await this.del(c, r[KEY[c]]);
-    const recs = seedRecords();
-    for (const c of COLLECTIONS) for (const r of recs[c]) await this.put(c, r);
+  async batch(requests) {
+    for (let i = 0; i < requests.length; i += 25) {
+      let items = { [config.dynamoTable]: requests.slice(i, i + 25) };
+      for (let tries = 0; tries < 6 && Object.keys(items).length; tries++) {
+        const res = await this.doc.send(new this.lib.BatchWriteCommand({ RequestItems: items }));
+        items = res.UnprocessedItems || {};
+        if (Object.keys(items).length) await new Promise(r => setTimeout(r, 100 * 2 ** tries));
+      }
+    }
+  }
+  async putMany(col, objs) {
+    await this.ready;
+    await this.batch(objs.map(o => ({ PutRequest: { Item: { pk: phys(col), sk: String(o[KEY[col]]), data: o } } })));
+  }
+  async reset(opts) {
+    await this.ready;
+    const dels = [];
+    for (const c of COLLECTIONS) for (const r of await this.all(c)) dels.push({ DeleteRequest: { Key: { pk: phys(c), sk: String(r[KEY[c]]) } } });
+    await this.batch(dels);
+    const recs = seedRecords(opts);
+    for (const c of COLLECTIONS) if (recs[c]?.length) await this.putMany(c, recs[c]);
   }
 }
 

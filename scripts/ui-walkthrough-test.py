@@ -1,4 +1,4 @@
-# Clicks through every screen of a LOCAL Awaaz Order (OWNER_PIN=4321 on port 3111). Needs: pip install playwright + Chrome.
+# Clicks through every screen of a LOCAL Awaaz Order on port 3111 using the demo account. Needs: pip install playwright + Chrome.
 import asyncio
 from playwright.async_api import async_playwright
 B = 'http://localhost:3111'
@@ -16,11 +16,12 @@ async def main():
         async def js(sel): await pg.eval_on_selector(sel, "el => { el.scrollIntoView({block:'center'}); el.click(); }")
         async def text(): return await pg.inner_text('#app')
 
-        await pg.goto(B + '/'); await pg.wait_for_timeout(800)
-        ok('Kaise kaam karta hai' in await text(), 'Home page renders')
-        await js('a[href="#/login"]'); await pg.wait_for_timeout(500)
-        await pg.fill('#pinField', '4321'); await js('#loginBtn'); await pg.wait_for_timeout(1200)
-        ok('Inbox' in await text(), 'Login -> Inbox')
+        await pg.goto(B + '/'); await pg.wait_for_timeout(1800)
+        ok(await pg.locator('[data-lang=en]').count() == 1, 'Splash then language picker')
+        await js('[data-lang=en]'); await pg.wait_for_timeout(800)
+        ok('How it works' in await text(), 'Home page renders (English)')
+        await js('#demoBtn'); await pg.wait_for_timeout(1500)
+        ok('Inbox' in await text() and not await pg.locator('#demoBar').is_hidden(), 'Try demo -> Inbox with demo banner')
         for chip in ['approved', 'all', 'waiting']:
             await pg.goto(B + '/#/inbox/' + chip); await pg.wait_for_timeout(500)
         ok('Waiting' in await text(), 'Inbox filter chips')
@@ -42,7 +43,7 @@ async def main():
 
         await pg.goto(B + '/#/new'); await pg.wait_for_timeout(600)
         await js('[data-mode=text]'); await js('[data-s="0"]'); await js('#sendText'); await pg.wait_for_timeout(2000)
-        ok('Check karein' in await text() or 'Pakka' in await text(), 'Text order -> review with colour-coded lines')
+        ok('Check' in await text() or 'Certain' in await text(), 'Text order -> review with colour-coded lines')
         oid = pg.url.split('/')[-1]
 
         # review editing
@@ -98,10 +99,10 @@ async def main():
 
         # reminders
         await pg.goto(B + '/#/growth'); await pg.wait_for_timeout(1200)
-        ok('Dobara order ka waqt' in await text(), 'Reminders page')
+        ok('Time to reorder' in await text(), 'Reminders page')
         await js('[data-reorder="0"]'); await pg.wait_for_timeout(500)
         await pg.fill('#remBody', 'Edited reorder message (synthetic test)'); await js('#dlgOk'); await pg.wait_for_timeout(1200)
-        ok('Bheje gaye' in await text(), 'Reorder message edited + approved')
+        ok('Sent recently' in await text(), 'Reorder message edited + approved')
         await js('[data-pay="0"]'); await pg.wait_for_timeout(500)
         await pg.fill('#payAmt', '1000'); await pg.select_option('#payMethod', 'jazzcash'); await js('#dlgOk'); await pg.wait_for_timeout(1200)
         ok(True, 'Payment recorded from Reminders')
@@ -127,9 +128,12 @@ async def main():
 
         # today + logout
         await pg.goto(B + '/#/today'); await pg.wait_for_timeout(1000)
-        ok('Aaj ka hisaab' in await text(), 'Today page')
+        ok('Today at a glance' in await text(), 'Today page')
         await js('#logout'); await pg.wait_for_timeout(800)
         ok('#/home' in pg.url, 'Logout -> home')
+        await pg.eval_on_selector('#langBtn', 'el => el.click()'); await pg.wait_for_timeout(600)
+        ok(await pg.evaluate('document.documentElement.dir') == 'rtl' and 'آواز' in await pg.inner_text('body'), 'Switch to Urdu (right-to-left)')
+        errs[:] = [e for e in errs if 'fonts.g' not in e]
         ok(not errs, f'No browser errors ({errs[:3]})')
         await br.close()
     f = [m for c, m in results if not c]

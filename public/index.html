@@ -4,43 +4,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#F3E6D5">
-  <title>Awaaz Order</title>
-  <meta name="description" content="Urdu and Punjabi WhatsApp voice notes become checked, priced orders that the wholesaler approves.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23EC802B'/%3E%3Cpath d='M9 13v6M13 10v12M17 8v16M21 11v10M25 14v4' stroke='%233A2112' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <meta name="description" content="Awaaz Order turns kiryana shops' WhatsApp voice notes into checked, priced orders the wholesaler approves in one tap.">
+  <title>Awaaz Order · آواز آرڈر</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/SulphurPoint-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <div id="splash" class="splash" hidden></div>
   <header class="topbar">
     <a class="brand" href="#/home" aria-label="Awaaz Order home">
-      <span class="avatar" id="avatar" aria-hidden="true">AO</span>
-      <span class="brand-text"><small>Awaaz Order</small><strong id="bizName">…</strong></span>
+      <span id="brandLogo" class="brand-logo" aria-hidden="true"></span>
+      <span class="brand-text"><small>Awaaz Order <span class="brand-ur">آواز آرڈر</span></small><strong id="bizName"></strong></span>
     </a>
-      <nav class="tabbar" id="tabbar" aria-label="Main navigation">
-      <a href="#/inbox" data-tab="inbox" aria-label="Inbox"><i class="icon-inbox" aria-hidden="true"></i><span>Inbox</span><b class="badge" id="waitBadge" hidden></b></a>
-      <a href="#/new" data-tab="new" aria-label="Naya order"><i class="icon-microphone" aria-hidden="true"></i><span>Naya order</span></a>
-      <a href="#/picklist" data-tab="picklist" aria-label="Pick list"><i class="icon-list" aria-hidden="true"></i><span>Pick list</span></a>
-      <a href="#/growth" data-tab="growth" aria-label="Reminders"><i class="icon-bell" aria-hidden="true"></i><span>Reminders</span><b class="badge" id="growBadge" hidden></b></a>
-      <a href="#/catalog" data-tab="catalog" aria-label="Catalog"><i class="icon-basket" aria-hidden="true"></i><span>Catalog</span></a>
-      <a href="#/today" data-tab="today" aria-label="Today"><i class="icon-bar-chart" aria-hidden="true"></i><span>Today</span></a>
+    <nav class="tabbar" id="tabbar" aria-label="Main navigation">
+      <a href="#/inbox" data-tab="inbox" aria-label="Inbox"><i class="icon-inbox" aria-hidden="true"></i><span data-t="Inbox">Inbox</span><b class="badge" id="waitBadge" hidden></b></a>
+      <a href="#/new" data-tab="new" aria-label="New order"><i class="icon-microphone" aria-hidden="true"></i><span data-t="New order">New order</span></a>
+      <a href="#/picklist" data-tab="picklist" aria-label="Pick list"><i class="icon-list" aria-hidden="true"></i><span data-t="Pick list">Pick list</span></a>
+      <a href="#/growth" data-tab="growth" aria-label="Reminders"><i class="icon-bell" aria-hidden="true"></i><span data-t="Reminders">Reminders</span><b class="badge" id="growBadge" hidden></b></a>
+      <a href="#/catalog" data-tab="catalog" aria-label="Catalog"><i class="icon-basket" aria-hidden="true"></i><span data-t="Catalog">Catalog</span></a>
+      <a href="#/today" data-tab="today" aria-label="Today"><i class="icon-bar-chart" aria-hidden="true"></i><span data-t="Today">Today</span></a>
     </nav>
     <div class="head-actions">
-      <button class="round-btn app-only" id="hdrLogout" type="button" aria-label="Logout" title="Logout" hidden><i class="icon-logout" aria-hidden="true"></i></button>
-      <a class="btn small primary public-only" href="#/login">Owner login</a>
+      <button class="btn small lang-toggle" id="langBtn" type="button">اردو</button>
+      <a class="btn small primary public-only login-link" href="#/auth/signin" data-t="Sign in">Sign in</a>
     </div>
   </header>
   <div class="modes" id="modes" aria-label="Connected services"></div>
-  <div class="synthetic-banner" role="note">Synthetic data: shops and prices are made up.</div>
+  <div class="synthetic-banner" role="note" data-t="SYNTHETIC DATA: all shops, phone numbers, prices and stock are made up for this demo.">SYNTHETIC DATA: all shops, phone numbers, prices and stock are made up for this demo.</div>
+  <div class="demo-bar" id="demoBar" hidden><span data-t="You are in the shared demo shop with sample (synthetic) data.">You are in the shared demo shop with sample (synthetic) data.</span> <button class="btn small" type="button" data-t="Create your own shop">Create your own shop</button></div>
 
   <main id="app" class="container" aria-live="polite"></main>
-
 
   <dialog id="confirmDialog">
     <form method="dialog" class="dialog">
       <h3 id="dlgTitle">Confirm</h3>
       <div id="dlgBody"></div>
       <div class="dialog-actions">
-        <button value="cancel" class="btn ghost">Wapas (Cancel)</button>
+        <button value="cancel" class="btn ghost" id="dlgCancel">Cancel</button>
         <button value="ok" class="btn primary" id="dlgOk">OK</button>
       </div>
     </form>

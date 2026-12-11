@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Smoke test of a deployed Awaaz Order (uses only the Python standard library).
-Usage: python3 scripts/live-smoke.py <APP_URL> <OWNER_PIN>
+Usage: python3 scripts/live-smoke.py <APP_URL>   (uses the demo account)
 Creates a few SYNTHETIC orders, approves one, records a payment and sends simulated reminders."""
 import json, sys, urllib.request, urllib.parse, uuid
 
-URL, PIN = sys.argv[1].rstrip('/'), sys.argv[2]
+URL = sys.argv[1].rstrip('/')
+TOKEN = ''
 fails = 0
 
 def call(method, path, body=None, form=None, raw=None, ctype=None, pin=True):
-    headers = {'X-Owner-Pin': PIN} if pin else {}
+    headers = {'Authorization': 'Bearer ' + TOKEN} if pin and TOKEN else {}
     data = None
     if body is not None:
         data = json.dumps(body).encode(); headers['Content-Type'] = 'application/json'
@@ -38,9 +39,11 @@ def check(ok, msg):
     if not ok: fails += 1
 
 code, cfg = call('GET', '/api/config', pin=False)
-check(code == 200, f"config: runtime={cfg.get('runtime')} store={cfg.get('store')} bedrock={cfg.get('bedrock')} s3={cfg.get('s3')} pin={cfg.get('pinRequired')}")
+check(code == 200, f"config: runtime={cfg.get('runtime')} store={cfg.get('store')} bedrock={cfg.get('bedrock')} s3={cfg.get('s3')}")
 code, _ = call('GET', '/api/orders', pin=False)
-check(code == 401, 'API refuses requests without the PIN')
+check(code == 401, 'API refuses requests without sign-in')
+code, d = call('POST', '/api/auth/demo', {}, pin=False); TOKEN = d.get('token', '')
+check(code == 200 and TOKEN, 'demo account sign-in')
 
 code, o = call('POST', '/api/orders/text', {'phone': '+923000000109', 'text': 'Ali bhai ka order: do peti Olpers, teen darjan Lux sabun aur 10 kilo cheeni'})
 o = settle(o)

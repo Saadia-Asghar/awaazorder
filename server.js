@@ -3,8 +3,9 @@ import multer from 'multer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, twilioEnabled, s3Enabled } from './src/config.js';
-import { store, loadSeed } from './src/store.js';
-import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer, audit } from './src/orders.js';
+import { store, loadSeed, tenantCtx, withTenant, DEMO_TENANT } from './src/store.js';
+import { signup, signin, demoSession, verifyToken, businessName } from './src/auth.js';
+import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer, audit, seedDemoInbox } from './src/orders.js';
 import { readAudio } from './src/transcribe.js';
 import { downloadMedia, validSignature, twiml } from './src/twilio.js';
 import { normalizeText } from './src/parser.js';
@@ -18,22 +19,20 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Owner PIN: when OWNER_PIN is set, every dashboard API call needs it. The Twilio webhook stays open (it has its own signature check).
-import crypto from 'node:crypto';
-const pinOk = given => {
-  if (!config.ownerPin) return true;
-  const a = Buffer.from(String(given || '')), b = Buffer.from(config.ownerPin);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-};
-app.use('/api', (req, res, next) => {
-  if (req.path === '/config') return next();
-  if (pinOk(req.get('X-Owner-Pin') || req.query.pin)) return next();
-  res.status(401).json({ error: 'Owner PIN required', pinRequired: true });
+// Accounts: every /api call (except config + auth) needs a signed session token; it selects that account's data.
+const tokenFrom = req => (req.get('Authorization') || '').replace(/^Bearer\s+/i, '') || req.query.t || '';
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/config' || req.path.startsWith('/auth/')) return next();
+  const s = await verifyToken(tokenFrom(req)).catch(() => null);
+  if (!s) return res.status(401).json({ error: 'Please sign in', authRequired: true });
+  req.session = s;
+  tenantCtx.run({ tenant: s.t }, () => next());
 });
 
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(err => {
   console.error(err);
-  res.status(err.status || 500).json({ error: err.message || String(err) });
+  // our own errors carry a status and a message meant for people; anything else stays in the logs
+  res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong. Please try again.' });
 });
 
 // ---------- config & reference data ----------
@@ -51,16 +50,75 @@ app.get('/api/config', wrap(async (req, res) => {
     region: config.region,
     runtime: config.isLambda ? 'lambda' : 'server',
     allowReset: config.allowReset,
-    pinRequired: Boolean(config.ownerPin),
+    authRequired: true,
     synthetic: true
   });
 }));
+// ---------- auth ----------
+app.post('/api/auth/signup', wrap(async (req, res) => res.json(await signup(req.body || {}))));
+app.post('/api/auth/signin', wrap(async (req, res) => res.json(await signin(req.body || {}, req.ip))));
+app.post('/api/auth/demo', wrap(async (req, res) => res.json(await demoSession())));
+app.get('/api/me', wrap(async (req, res) => res.json({ name: req.session.n, login: req.session.a, business: await businessName(), demo: req.session.t === DEMO_TENANT })));
+
 app.get('/api/products', wrap(async (req, res) => res.json((await store.all('products')).sort((a, b) => a.name.localeCompare(b.name)))));
+const UNITS = ['pack', 'bottle', 'tin', 'bag', 'pouch', 'bar', 'box', 'kg', 'litre', 'pc'];
+function productFields(body, p) {
+  if (body.name !== undefined) {
+    const name = String(body.name).trim().slice(0, 80);
+    if (name.length < 2) throw Object.assign(new Error('Product name is too short'), { status: 400 });
+    p.name = name;
+  }
+  if (body.brand !== undefined) p.brand = String(body.brand).trim().slice(0, 40);
+  if (body.unit !== undefined) {
+    if (!UNITS.includes(body.unit)) throw Object.assign(new Error('Unknown unit'), { status: 400 });
+    p.unit = body.unit;
+  }
+  for (const k of ['price', 'stock']) if (body[k] !== undefined) p[k] = Math.max(0, Math.round(Number(body[k]) || 0));
+  if (body.cartonSize !== undefined) p.cartonSize = Math.max(1, Math.round(Number(body.cartonSize) || 1));
+  if (body.sizeKg !== undefined) { const v = Number(body.sizeKg); if (v > 0) p.sizeKg = v; else delete p.sizeKg; }
+  if (body.keywords !== undefined) {
+    const list = Array.isArray(body.keywords) ? body.keywords : String(body.keywords).split(',');
+    p.keywords = [...new Set(list.map(k => normalizeText(String(k))).filter(Boolean))].slice(0, 20);
+  }
+  return p;
+}
+app.post('/api/products', wrap(async (req, res) => {
+  const all = await store.all('products');
+  const num = all.reduce((m, x) => Math.max(m, Number(String(x.id).replace(/\D/g, '')) || 0), 0) + 1;
+  const p = productFields(req.body || {}, { id: 'P' + String(num).padStart(3, '0'), unit: 'pack', cartonSize: 1, price: 0, stock: 0, keywords: [] });
+  if (!p.name) return res.status(400).json({ error: 'Product name is needed' });
+  if (all.some(x => x.name.toLowerCase() === p.name.toLowerCase())) return res.status(400).json({ error: 'A product with this name already exists' });
+  if (!p.keywords.length) p.keywords = [...new Set(normalizeText(p.name).split(' ').filter(w => w.length > 2 && !/^\d/.test(w)))];
+  if (!p.brand) p.brand = p.name.split(' ')[0];
+  p.addedAt = new Date().toISOString();
+  await audit('catalog', 'product_added', 'owner', { productId: p.id, name: p.name });
+  res.status(201).json(await store.put('products', p));
+}));
 app.patch('/api/products/:id', wrap(async (req, res) => {
   const p = await store.get('products', req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
-  for (const k of ['price', 'stock', 'cartonSize']) if (req.body[k] !== undefined) p[k] = Math.max(0, Number(req.body[k]) || 0);
+  const before = { name: p.name, price: p.price };
+  productFields(req.body || {}, p);
+  if (before.price !== p.price || before.name !== p.name) await audit('catalog', 'product_edited', 'owner', { productId: p.id, name: p.name, from: before, price: p.price });
   res.json(await store.put('products', p));
+}));
+app.delete('/api/products/:id', wrap(async (req, res) => {
+  const p = await store.get('products', req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  const open = (await store.all('orders')).filter(o => ['received', 'transcribing', 'parsed', 'needs_review', 'approved', 'confirmed', 'packed'].includes(o.state) && (o.lines || []).some(l => l.productId === p.id));
+  if (open.length) return res.status(409).json({ error: `Used in open order ${open.map(o => o.id).slice(0, 3).join(', ')}. Finish or cancel it first, or set stock to 0.` });
+  await store.del('products', p.id);
+  for (const a of await store.all('aliases')) if (a.productId === p.id) await store.del('aliases', a.text);
+  await audit('catalog', 'product_deleted', 'owner', { productId: p.id, name: p.name });
+  res.json({ ok: true });
+}));
+app.post('/api/orders/:id/whatsapp', wrap(async (req, res) => {
+  const o = await store.get('orders', req.params.id);
+  if (!o?.confirmation) return res.status(404).json({ error: 'No confirmation message for this order' });
+  o.confirmation.waOpenedAt = new Date().toISOString();
+  await store.put('orders', o);
+  await audit(o.id, 'whatsapp_opened', 'owner', { phone: o.retailerPhone });
+  res.json({ ok: true });
 }));
 app.get('/api/aliases', wrap(async (req, res) => res.json((await store.all('aliases')).sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || '')))));
 app.post('/api/aliases', wrap(async (req, res) => {
@@ -140,14 +198,17 @@ app.get('/api/picklist', wrap(async (req, res) => res.json(await pickList(req.qu
 app.get('/api/audit', wrap(async (req, res) => res.json((await store.all('audit')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200))));
 app.post('/api/reset', wrap(async (req, res) => {
   if (!config.allowReset) return res.status(403).json({ error: 'Reset disabled' });
-  await store.reset();
+  const demo = req.session.t === DEMO_TENANT;
+  await store.reset({ history: demo });
+  if (demo) await seedDemoInbox();
+  if (!demo) await store.put('profile', { id: 'business', name: req.session.b, owner: req.session.n, createdAt: new Date().toISOString() });
   res.json({ ok: true });
 }));
 
 // ---------- Twilio WhatsApp webhook ----------
 const CHANGE_WORDS = /\b(cancel|cancle|kansal|nahi chahiye|nahin chahiye|nai chahiye|mat bhejo|mat bhejna|ruk jao|ruko|band karo|change|tabdeeli|badal)\b/i;
 const ACK_WORDS = /^(ok|okay|theek|thik|theek hai|thik hai|haan|han|ji|jee|shukriya|thanks|thank you|jazakallah|done|👍)[\s.!]*$/i;
-app.post('/webhooks/whatsapp', wrap(async (req, res) => {
+app.post('/webhooks/whatsapp', (req, res, next) => withTenant(process.env.WEBHOOK_TENANT || DEMO_TENANT, () => next()), wrap(async (req, res) => {
   if (!validSignature(req)) return res.status(403).send('Bad signature');
   const numMedia = Number(req.body.NumMedia || 0);
   const body = String(req.body.Body || '').trim();
