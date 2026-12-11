@@ -251,6 +251,8 @@ export function parseOrderText(rawText, products, aliases = []) {
       // a new number after product words starts a new line ("do peti tapal teen darjan lifebuoy")
       if (sizeThenCount) { /* "5 litre do botal": keep in the same line */ }
       else if (cur.words.length && cur.nums.length) push();
+      // words before the number that are not a product ("Ali bhai ka order: do peti olpers") are chatter: start fresh
+      else if (cur.words.length && !cur.nums.length && !rankProducts(cur.words, products).some(r => r.score >= 0.8)) push();
       else if (cur.words.length && !cur.nums.length && next && (UNIT_LOOKUP[next] || !STOPWORDS.has(next)) && !UNIT_LOOKUP[next] && isLikelyProductAhead(toks, i + 1, products)) push();
       const val = /^\d/.test(tok) ? Number(tok) : NUMBER_WORDS[tok];
       // "dhai sau" = 250, "do sau" = 200

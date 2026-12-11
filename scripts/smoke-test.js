@@ -19,6 +19,8 @@ const cases = [
     [['Tang', 48], ['Rooh Afza', 6], ['Knorr', 72], ['Pepsi', 18]]],
   ['حاجی صاحب، دو پیٹی ٹپال دانے دار، ایک کارٹن سرف بڑا، تین درجن لائف بوائے، اور ڈالڈا پانچ کلو بھیج دیں',
     [['Tapal Danedar', 24], ['Surf Excel 1kg', 12], ['Lifebuoy', 36], ['Dalda Banaspati 5kg', 1]]],
+  ['Ali bhai ka order: do peti Olpers, teen darjan Lux sabun aur 10 kilo cheeni',
+    [['Olpers', 24], ['Lux', 36], ['Sugar', 10]]],
   ['تانگ دو ڈبے، روح افزا چھ بوتل، اور کنور نوڈلز ایک پیٹی',
     [['Tang', 48], ['Rooh Afza', 6], ['Knorr', 72]]]
 ];
