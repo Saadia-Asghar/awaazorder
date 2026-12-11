@@ -5,7 +5,7 @@
 #                TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN, RESEED=true to overwrite the synthetic data.
 set -euo pipefail
 PIN="${1:?usage: bash infra/deploy-lambda.sh <OWNER_PIN> [BEDROCK_MODEL_ID]}"
-MODEL="${2:-au.anthropic.claude-haiku-4-5-20251001-v1:0}"
+MODEL="${2:-global.amazon.nova-2-lite-v1:0}"
 REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-ap-southeast-2}}"
 STACK="${STACK:-awaaz-order}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

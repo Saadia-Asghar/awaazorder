@@ -22,7 +22,7 @@ Funded B2B apps (Bazaar, Retailo, Dastgyr, Tajir) tried to replace the wholesale
 |---|---|---|
 | 1. Voice note arrives | Twilio WhatsApp sandbox → `/webhooks/whatsapp`. Audio is downloaded and stored, and the retailer is matched by phone number (an unknown number becomes "New shop"). An instant receipt is sent, with no items or prices in it | **S3** |
 | 2. Speech to text | Batch transcription with the **Hindi (hi-IN)** model. Transcribe has no Urdu model, but everyday spoken Urdu and Hindi share most of their vocabulary. An optional custom vocabulary adds brand and unit words | **Amazon Transcribe** |
-| 3. Understand the order | Claude reads the transcript **plus this wholesaler's own catalog and learned nicknames** and returns JSON lines (product id, qty, unit, confidence, the words it heard). Invented product ids are rejected | **Amazon Bedrock** |
+| 3. Understand the order | An LLM on Bedrock (Amazon Nova 2 Lite by default, or Claude) reads the transcript **plus this wholesaler's own catalog and learned nicknames** and returns JSON lines (product id, qty, unit, confidence, the words it heard). Invented product ids are rejected | **Amazon Bedrock** |
 | 4. Normalise | Bazaar units are converted: peti/carton/dabba, darjan = 12, kilo/litre as a pack size ("Dalda paanch kilo" = one 5 kg tin), aadha/sawa/dedh/dhai. Prices and stock are applied, and a substitute is suggested when stock runs short | — |
 | 5. Owner reviews | Mobile dashboard shows the audio, transcript and colour-coded lines (green = sure, yellow = check, red = not found). **Approve stays disabled while anything is red or out of stock** | **DynamoDB** |
 | 6. Human approval | The owner sees the exact WhatsApp message and recipient, then approves. Stock is reserved and the confirmation is sent. Every step goes into the audit log | DynamoDB |
@@ -110,6 +110,7 @@ In **AWS CloudShell**:
 git clone https://github.com/Saadia-Asghar/awaazorder.git && cd awaazorder
 bash infra/deploy-lambda.sh 4826                       # your owner PIN; region = CloudShell's region
 ```
+The default model is **Amazon Nova 2 Lite** (`global.amazon.nova-2-lite-v1:0`), which needs no model-access form. To use Claude instead, submit Anthropic's use-case form in the Bedrock console once, then run `bash infra/deploy-lambda.sh <PIN> au.anthropic.claude-haiku-4-5-20251001-v1:0`.
 The script prints the App URL and the Twilio webhook URL.
 
 **Speech-to-text on accounts without Transcribe:** some Free-plan accounts block Amazon Transcribe. The app then transcribes in the browser with Chrome's Web Speech API (Urdu ur-PK, Hindi hi-IN, Punjabi) while recording, and still stores the audio in S3 as proof. On a normal account, set `USE_TRANSCRIBE=true` (an `infra/lambda.yaml` parameter) to transcribe server-side, which also covers WhatsApp voice notes.

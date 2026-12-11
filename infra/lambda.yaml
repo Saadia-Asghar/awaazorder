@@ -12,8 +12,8 @@ Parameters:
     Description: PIN that protects the owner dashboard
   BedrockModelId:
     Type: String
-    Default: au.anthropic.claude-haiku-4-5-20251001-v1:0
-    Description: Bedrock model or inference profile id available in this region
+    Default: global.amazon.nova-2-lite-v1:0
+    Description: Bedrock model or inference profile id (Amazon Nova needs no model-access form; Claude needs Anthropic's use-case form)
   UseBedrock:
     Type: String
     Default: 'true'
