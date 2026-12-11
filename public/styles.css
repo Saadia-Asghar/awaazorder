@@ -250,3 +250,8 @@ body.ur .tabbar a { font-size: 12px; }
 .btn.wa-btn { background: #25d366; border-color: #1ebe5b; color: #fff; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 .btn.wa-btn:hover { background: #1ebe5b; color: #fff; }
 tr[hidden] { display: none; }
+@media (max-width: 560px) {
+  #prodRows .stock-input { width: 62px !important; padding: 6px 4px !important; }
+  #prodRows td, .card table th { padding-left: 4px; padding-right: 4px; }
+  #prodRows td:last-child .btn { padding: 4px 6px; min-width: 0; }
+}
