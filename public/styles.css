@@ -260,7 +260,8 @@ a.hb:hover { background: var(--paper); }
 .rec { width: 112px; height: 112px; border-radius: 50%; border: none; background: var(--coral); color: var(--on-coral); cursor: pointer; display: grid; place-items: center; margin: 16px auto 12px;
   box-shadow: 0 0 0 12px var(--peach-soft); font-size: 38px; transition: transform .25s var(--ease), background-color .2s; }
 .rec:active { transform: scale(.95); }
-.rec.on { background: var(--ink); animation: pulse 1.3s infinite; }
+.rec i { font-size: 40px; line-height: 1; }
+.rec.on { background: var(--ink); color: var(--paper); animation: pulse 1.3s infinite; }
 @keyframes pulse { 50% { transform: scale(1.04); } }
 .tabs2 { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .sample { font-size: 14px; text-align: left; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
