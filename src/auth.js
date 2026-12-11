@@ -81,14 +81,18 @@ export async function signup({ name, business, login, password }) {
   if (await store.get('accounts', id)) throw err(409, 'An account with this email/number already exists. Please sign in.');
   const tenant = 't' + crypto.randomBytes(6).toString('hex');
   const account = { id, name, business, tenant, passwordHash: await hashPassword(password), createdAt: new Date().toISOString() };
+  // starter shop first (sample catalog, nicknames and shops, no past orders), then the account, so a failure leaves nothing half-made
+  await seedShop(account);
   await store.put('accounts', account);
-  // starter shop: sample catalog, nicknames and shops (synthetic), no past orders
-  await withTenant(tenant, async () => {
+  return session(account);
+}
+
+async function seedShop(account) {
+  await withTenant(account.tenant, async () => {
     const recs = seedRecords({ history: false });
     for (const c of ['products', 'aliases', 'retailers']) await store.putMany(c, recs[c]);
-    await store.put('profile', { id: 'business', name: business, owner: name, createdAt: account.createdAt });
+    await store.put('profile', { id: 'business', name: account.business, owner: account.name, createdAt: account.createdAt });
   });
-  return session(account);
 }
 
 export async function signin({ login, password }, ip = '') {
@@ -98,6 +102,9 @@ export async function signin({ login, password }, ip = '') {
   const account = id && await store.get('accounts', id);
   if (!account || !(await checkPassword(String(password || ''), account.passwordHash))) { failed(key); throw err(401, 'Wrong email/number or password'); }
   attempts.delete(key);
+  // repair a shop whose starter data never got written
+  const hasProfile = await withTenant(account.tenant, () => store.get('profile', 'business'));
+  if (!hasProfile) await seedShop(account);
   return session(account);
 }
 

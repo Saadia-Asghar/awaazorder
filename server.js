@@ -31,7 +31,8 @@ app.use('/api', async (req, res, next) => {
 
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(err => {
   console.error(err);
-  res.status(err.status || 500).json({ error: err.message || String(err) });
+  // our own errors carry a status and a message meant for people; anything else stays in the logs
+  res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong. Please try again.' });
 });
 
 // ---------- config & reference data ----------
