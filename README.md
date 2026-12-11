@@ -1,0 +1,151 @@
+# Awaaz Order
+
+**Kiryana shops send Urdu/Punjabi WhatsApp voice notes to their wholesaler. Awaaz Order turns each one into a priced, stock-checked order that the owner approves in one tap. Only after that approval does the confirmation go back on WhatsApp.**
+
+AWSome Build Hackathon 1.0 (GIKI), theme *Karobar, Redefined*. Tracks: **01 Orders & Operations** and **02 Customers**.
+
+> **SYNTHETIC DATA.** Every shop, phone number, price, stock level and voice note in this repo and demo is made up. Brand names are used only as catalog item names. No real person's data is used.
+>
+> Built during the hackathon (11–12 Dec 2026). No earlier code was reused.
+
+---
+
+## The problem
+
+Small wholesalers ("thok" dealers) serve 50–300 kiryana shops. Those shops order by phone call and WhatsApp voice note. Every night the owner or his munshi replays dozens of notes and copies them into a register. That copying step is where orders go missing, get duplicated or turn into "maine 2 carton bola tha" arguments.
+
+Funded B2B apps (Bazaar, Retailo, Dastgyr, Tajir) tried to replace the wholesaler. Most of them cut back or shut down their delivery operations. Awaaz Order takes the other route: it gives the wholesaler a faster tool and leaves the retailer's habits alone. Retailers install nothing.
+
+## What it does
+
+| Step | What happens | AWS |
+|---|---|---|
+| 1. Voice note arrives | Twilio WhatsApp sandbox → `/webhooks/whatsapp`. Audio is downloaded and stored, and the retailer is matched by phone number (an unknown number becomes "New shop"). An instant receipt is sent, with no items or prices in it | **S3** |
+| 2. Speech to text | Batch transcription with the **Hindi (hi-IN)** model. Transcribe has no Urdu model, but everyday spoken Urdu and Hindi share most of their vocabulary. An optional custom vocabulary adds brand and unit words | **Amazon Transcribe** |
+| 3. Understand the order | Claude reads the transcript **plus this wholesaler's own catalog and learned nicknames** and returns JSON lines (product id, qty, unit, confidence, the words it heard). Invented product ids are rejected | **Amazon Bedrock** |
+| 4. Normalise | Bazaar units are converted: peti/carton/dabba, darjan = 12, kilo/litre as a pack size ("Dalda paanch kilo" = one 5 kg tin), aadha/sawa/dedh/dhai. Prices and stock are applied, and a substitute is suggested when stock runs short | — |
+| 5. Owner reviews | Mobile dashboard shows the audio, transcript and colour-coded lines (green = sure, yellow = check, red = not found). **Approve stays disabled while anything is red or out of stock** | **DynamoDB** |
+| 6. Human approval | The owner sees the exact WhatsApp message and recipient, then approves. Stock is reserved and the confirmation is sent. Every step goes into the audit log | DynamoDB |
+| 7. Learns | When the owner corrects a line ("tapal danedar" → 950 g), that nickname is saved and the next order matches it automatically | DynamoDB |
+| 8. Pack & deliver | Pick list per route plus a printable challan per shop. Marking an order Delivered adds it to the shop's udhaar balance | — |
+
+When Bedrock is off or fails, a **rule-based Urdu/Hindi/Punjabi parser** (`src/parser.js`) takes over. It handles Devanagari, Urdu script and Roman Urdu, fuzzy brand spelling, units and number words, so the demo never dead-ends.
+
+## Quick start (offline, 2 minutes)
+
+```bash
+npm install
+cp .env.example .env      # leave everything off for offline mode
+npm start                 # http://localhost:3000
+npm test                  # parser checks on 5 synthetic orders
+```
+
+Open **Naya order → Likh kar**, tap a sample and send it. Then review and approve it in the Inbox. Offline mode uses a local JSON store and simulates the WhatsApp send.
+
+## Turn on AWS
+
+1. **Credentials**: run `aws configure` with an IAM user/role that has the policy below. Use region `us-east-1` (or any region with Transcribe + Bedrock).
+2. **Bedrock model access**: in the Bedrock console, enable an Anthropic Claude model. Put its id (or cross-region inference profile id) in `BEDROCK_MODEL_ID`.
+3. Edit `.env`:
+   ```
+   STORE=dynamo
+   S3_BUCKET=awaaz-order-<yourname>-2026
+   USE_TRANSCRIBE=true
+   TRANSCRIBE_LANGUAGE=hi-IN
+   TRANSCRIBE_VOCABULARY=awaaz-vocab     # optional
+   USE_BEDROCK=true
+   ```
+4. `npm run setup-aws`: creates the private bucket, the DynamoDB table (on-demand) with synthetic seed data, the optional vocabulary, and pings Bedrock.
+5. `npm start`. The header chips show which services are live.
+
+**Test speech recognition first.** Record 5 voice notes on *Naya order → Voice note* and read the transcripts. If hi-IN struggles with a speaker, try `TRANSCRIBE_LANGUAGE=pa-IN`, or type over the transcript on the review screen ("Text theek karein").
+
+<details><summary>Minimal IAM policy</summary>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket", "s3:CreateBucket", "s3:PutBucketPublicAccessBlock"],
+      "Resource": ["arn:aws:s3:::YOUR_BUCKET", "arn:aws:s3:::YOUR_BUCKET/*"] },
+    { "Effect": "Allow", "Action": ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:CreateTable", "dynamodb:DescribeTable"],
+      "Resource": "arn:aws:dynamodb:*:*:table/awaaz-order" },
+    { "Effect": "Allow", "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob", "transcribe:CreateVocabulary", "transcribe:GetVocabulary"], "Resource": "*" },
+    { "Effect": "Allow", "Action": ["bedrock:InvokeModel"], "Resource": "*" }
+  ]
+}
+```
+</details>
+
+## Connect real WhatsApp (Twilio sandbox)
+
+1. Create a Twilio account → Messaging → *Try it out* → *Send a WhatsApp message*. From each demo phone, send the `join <code>` message to the sandbox number.
+2. Expose your server over https, for example `npx cloudflared tunnel --url http://localhost:3000` or `ngrok http 3000`, or deploy to EC2 (below).
+3. In the sandbox settings, set **When a message comes in** to `https://YOUR_URL/webhooks/whatsapp` (POST).
+4. Put `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `PUBLIC_URL` in `.env` and restart.
+5. Send a voice note. It appears in the Inbox. Approving it sends the Roman Urdu confirmation back to that phone.
+
+## Deploy on EC2 (simple)
+
+```bash
+# Amazon Linux 2023, t3.small, attach an IAM role with the policy above, open port 3000 (or put it behind a load balancer/https)
+sudo dnf install -y nodejs git
+git clone <your repo> && cd awaaz-order && npm ci
+cp .env.example .env && nano .env
+npm run setup-aws
+nohup npm start > app.log 2>&1 &
+```
+A `Dockerfile` is included for App Runner/ECS if you prefer containers.
+
+## Architecture
+
+```
+Retailer (WhatsApp) → Twilio sandbox → POST /webhooks/whatsapp (Express on EC2/local)
+   → S3 (audio, kept as proof) → Amazon Transcribe hi-IN (+ vocabulary)
+   → Amazon Bedrock (Claude, catalog-grounded JSON) ⟶ fallback: rule parser
+   → DynamoDB (products, nicknames, retailers, orders, audit, messages)
+   → Owner dashboard (mobile web) → APPROVE → Twilio send → Retailer
+```
+
+- **Single-table DynamoDB**: `pk` = collection, `sk` = id, `data` = the record.
+- **Server**: one Node/Express app (`server.js`) serving the API, the webhook and the static dashboard (`public/`, no build step).
+- **Order states**: received → transcribing → parsed / needs_review → approved → confirmed → packed → delivered (or cancelled). Each change writes an audit row (actor, time, edits, learned nicknames).
+
+## Responsible design
+
+- **A human approves every risky action** (hackathon rule 3). Nothing with items or prices reaches a retailer until the owner taps Approve and confirms the exact message. Cancelling an order also asks for confirmation. The only automatic message is a fixed "order received" receipt.
+- **Approve is blocked** while any line has no product, a zero quantity or a stock shortfall.
+- **Original audio is kept** with every order for disputes, and the full audit trail is visible on each order.
+- **Bedrock can only pick catalog ids.** Unknown ids become red lines that a person must fix.
+- **All data is synthetic** and labelled in the UI banner, the seed file and on every challan and message.
+
+## 3-minute demo script
+
+1. **Problem (30 s):** 40 voice notes a night, orders copied by hand, disputes.
+2. **Live (75 s):** send a voice note from a phone (or use *Naya order*). It lands in the Inbox. Open it: audio, transcript, 3 green lines and 1 yellow. Fix the yellow line; the toast shows "Naye naam yaad: tapal danedar". Approve: the dialog shows the exact message, then the phone receives it.
+3. **Learning (15 s):** send the same product again and it comes back green from memory.
+4. **Unscripted (30 s):** a judge records their own order.
+5. **Why us (30 s):** the funded marketplaces tried to replace the wholesaler; we equip him. Show the AWS chips, *Today* metrics (minutes to approve, lines approved without edits, nicknames learned) and the pick list.
+
+## Project layout
+
+```
+server.js            API, Twilio webhook, static files
+src/orders.js        lifecycle, pricing/stock, approval gate, alias learning, stats, pick list
+src/parser.js        Urdu/Hindi/Punjabi rule parser, Devanagari→Roman, units, numbers, fuzzy matching
+src/ai.js            Bedrock Converse extraction
+src/transcribe.js    S3 audio + Transcribe jobs
+src/twilio.js        WhatsApp send, media download, signature check
+src/store.js         local JSON or DynamoDB single-table store
+public/              mobile-first dashboard (Inbox, Review, Naya order, Pick list, Catalog, Today)
+data/seed.json       SYNTHETIC catalog (40 products), nicknames, 12 retailers
+scripts/setup-aws.js one-time AWS setup
+scripts/smoke-test.js parser tests
+```
+
+## Known limits
+
+- Transcribe has no Urdu model, so hi-IN is a workaround. Accuracy varies with speaker and noise, which is why the owner always sees the audio and can retype.
+- Batch transcription takes about 10–30 s per note. Streaming would make it faster.
+- The Twilio sandbox only reaches phones that have joined it. Production needs a WhatsApp Business sender.
+- Runs as one server (EC2/local), not Lambda.

@@ -1,0 +1,153 @@
+import express from 'express';
+import multer from 'multer';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config, twilioEnabled, s3Enabled } from './src/config.js';
+import { store, loadSeed } from './src/store.js';
+import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer } from './src/orders.js';
+import { readAudio } from './src/transcribe.js';
+import { downloadMedia, validSignature, twiml } from './src/twilio.js';
+import { normalizeText } from './src/parser.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });
+
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: false }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(err => {
+  console.error(err);
+  res.status(err.status || 500).json({ error: err.message || String(err) });
+});
+
+// ---------- config & reference data ----------
+app.get('/api/config', wrap(async (req, res) => {
+  res.json({
+    business: loadSeed().business,
+    store: store.kind,
+    s3: s3Enabled(),
+    transcribe: config.useTranscribe,
+    transcribeLanguage: config.transcribeLanguage,
+    bedrock: config.useBedrock,
+    bedrockModel: config.useBedrock ? config.bedrockModelId : null,
+    twilio: twilioEnabled(),
+    twilioFrom: config.twilioFrom,
+    region: config.region,
+    allowReset: config.allowReset,
+    synthetic: true
+  });
+}));
+app.get('/api/products', wrap(async (req, res) => res.json((await store.all('products')).sort((a, b) => a.name.localeCompare(b.name)))));
+app.patch('/api/products/:id', wrap(async (req, res) => {
+  const p = await store.get('products', req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  for (const k of ['price', 'stock', 'cartonSize']) if (req.body[k] !== undefined) p[k] = Math.max(0, Number(req.body[k]) || 0);
+  res.json(await store.put('products', p));
+}));
+app.get('/api/aliases', wrap(async (req, res) => res.json((await store.all('aliases')).sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || '')))));
+app.post('/api/aliases', wrap(async (req, res) => {
+  const text = normalizeText(req.body.text || '');
+  if (!text || !req.body.productId) return res.status(400).json({ error: 'text and productId required' });
+  res.json(await store.put('aliases', { text, productId: req.body.productId, addedBy: 'owner', addedAt: new Date().toISOString(), timesUsed: 0 }));
+}));
+app.delete('/api/aliases/:text', wrap(async (req, res) => { await store.del('aliases', req.params.text); res.json({ ok: true }); }));
+app.get('/api/retailers', wrap(async (req, res) => res.json((await store.all('retailers')).sort((a, b) => a.shopName.localeCompare(b.shopName)))));
+app.get('/api/retailers/:phone', wrap(async (req, res) => {
+  const r = await store.get('retailers', req.params.phone);
+  if (!r) return res.status(404).json({ error: 'Not found' });
+  const orders = (await store.all('orders')).filter(o => o.retailerPhone === r.phone).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const messages = (await store.all('messages')).filter(m => m.phone === r.phone).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
+  res.json({ retailer: r, orders, messages });
+}));
+app.patch('/api/retailers/:phone', wrap(async (req, res) => {
+  const r = await store.get('retailers', req.params.phone);
+  if (!r) return res.status(404).json({ error: 'Not found' });
+  for (const k of ['shopName', 'owner', 'area', 'route']) if (typeof req.body[k] === 'string') r[k] = req.body[k].slice(0, 80);
+  r.isNew = false;
+  res.json(await store.put('retailers', r));
+}));
+
+// ---------- orders ----------
+app.get('/api/orders', wrap(async (req, res) => {
+  const orders = (await store.all('orders')).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  res.json(orders.map(o => ({
+    id: o.id, shopName: o.shopName, retailerPhone: o.retailerPhone, route: o.route, source: o.source, inputType: o.inputType,
+    state: o.state, createdAt: o.createdAt, updatedAt: o.updatedAt, total: o.total, error: o.error,
+    items: o.lines.length, unsure: o.lines.filter(l => l.color !== 'green' || l.shortfall).length,
+    preview: (o.roman || o.transcript || o.text || '').slice(0, 90)
+  })));
+}));
+app.get('/api/orders/:id', wrap(async (req, res) => {
+  const o = await store.get('orders', req.params.id);
+  if (!o) return res.status(404).json({ error: 'Not found' });
+  const auditRows = (await store.all('audit')).filter(a => a.orderId === o.id).sort((a, b) => a.at.localeCompare(b.at));
+  const retailer = await store.get('retailers', o.retailerPhone);
+  res.json({ order: o, audit: auditRows, retailer });
+}));
+app.post('/api/orders/text', wrap(async (req, res) => {
+  const { phone, text } = req.body;
+  if (!text || !text.trim()) return res.status(400).json({ error: 'Type the order text' });
+  res.json(await createOrder({ phone, source: 'web-text', text: text.trim() }));
+}));
+app.post('/api/orders/audio', upload.single('audio'), wrap(async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No audio file' });
+  res.json(await createOrder({
+    phone: req.body.phone, source: 'web-audio', text: req.body.text || '',
+    audio: { buffer: req.file.buffer, mime: req.file.mimetype, filename: req.file.originalname }
+  }));
+}));
+app.post('/api/orders/:id/reprocess', wrap(async (req, res) => {
+  const text = typeof req.body.text === 'string' ? req.body.text : undefined;
+  res.json(await processOrder(req.params.id, { forceText: text }));
+}));
+app.post('/api/orders/:id/preview', wrap(async (req, res) => res.json(await preview(req.params.id, req.body.lines))));
+app.post('/api/orders/:id/approve', wrap(async (req, res) => res.json(await approve(req.params.id, req.body.lines, req.body.actor || 'owner'))));
+app.post('/api/orders/:id/status', wrap(async (req, res) => res.json(await setStatus(req.params.id, req.body.state, req.body.actor || 'owner'))));
+app.get('/api/orders/:id/audio', wrap(async (req, res) => {
+  const o = await store.get('orders', req.params.id);
+  if (!o?.audio) return res.status(404).end();
+  const buf = await readAudio(o.audio.key);
+  res.set('Content-Type', o.audio.mime || 'audio/ogg').set('Cache-Control', 'private, max-age=3600').send(buf);
+}));
+
+app.get('/api/stats', wrap(async (req, res) => res.json(await stats())));
+app.get('/api/picklist', wrap(async (req, res) => res.json(await pickList(req.query.route))));
+app.get('/api/audit', wrap(async (req, res) => res.json((await store.all('audit')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200))));
+app.post('/api/reset', wrap(async (req, res) => {
+  if (!config.allowReset) return res.status(403).json({ error: 'Reset disabled' });
+  await store.reset();
+  res.json({ ok: true });
+}));
+
+// ---------- Twilio WhatsApp webhook ----------
+const ACK_WORDS = /^(ok|okay|theek|thik|theek hai|thik hai|haan|han|ji|jee|shukriya|thanks|thank you|jazakallah|done|👍)[\s.!]*$/i;
+app.post('/webhooks/whatsapp', wrap(async (req, res) => {
+  if (!validSignature(req)) return res.status(403).send('Bad signature');
+  const from = String(req.body.From || '').replace(/^whatsapp:/, '');
+  const numMedia = Number(req.body.NumMedia || 0);
+  const body = String(req.body.Body || '').trim();
+  await findOrCreateRetailer(from);
+  await store.put('messages', { id: `in-${req.body.MessageSid || Date.now()}`, direction: 'in', phone: from, body, media: numMedia, at: new Date().toISOString() });
+
+  res.type('text/xml');
+  if (numMedia > 0 && String(req.body.MediaContentType0 || '').startsWith('audio')) {
+    const buffer = await downloadMedia(req.body.MediaUrl0);
+    const order = await createOrder({ phone: from, source: 'whatsapp', audio: { buffer, mime: req.body.MediaContentType0, filename: 'voice.ogg' } });
+    return res.send(twiml(`Aap ka order mil gaya (${order.id}). Check kar ke confirm karte hain. — Awaaz Order demo`));
+  }
+  if (body && !ACK_WORDS.test(body) && body.split(/\s+/).length >= 2) {
+    const order = await createOrder({ phone: from, source: 'whatsapp', text: body });
+    return res.send(twiml(`Aap ka order mil gaya (${order.id}). Check kar ke confirm karte hain. — Awaaz Order demo`));
+  }
+  return res.send(twiml(body ? '' : 'Voice note mein order bhejein. Shukriya!'));
+}));
+
+app.get('/healthz', (req, res) => res.json({ ok: true }));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+app.listen(config.port, () => {
+  console.log(`Awaaz Order running on http://localhost:${config.port}`);
+  console.log(`  store=${store.kind}  s3=${s3Enabled()}  transcribe=${config.useTranscribe}  bedrock=${config.useBedrock}  twilio=${twilioEnabled()}`);
+});

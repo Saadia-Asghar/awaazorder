@@ -1,0 +1,563 @@
+// Awaaz Order — owner dashboard (no build step, plain ES modules)
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const rs = n => 'Rs ' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const STATE_LABEL = {
+  received: 'Mil gaya', transcribing: 'Sun raha hai…', parsed: 'Ready to approve', needs_review: 'Check karein',
+  approved: 'Approved', confirmed: 'Confirmed', packed: 'Packed', delivered: 'Delivered', cancelled: 'Cancelled', failed: 'Failed'
+};
+const UNITS = [['carton', 'peti / carton'], ['darjan', 'darjan (12)'], ['dabba', 'dabba'], ['piece', 'adad / packet'], ['kg', 'kg'], ['litre', 'litre']];
+const WAITING = ['received', 'transcribing', 'parsed', 'needs_review'];
+const SAMPLES = [
+  'Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy, aur Dalda paanch kilo bhej do',
+  'Assalam o alaikum bhai, 2 carton Olpers, 5 packet Shan biryani masala aur 10 kilo cheeni kal subah bhej dena',
+  'tapal chota 3 darjan, sufi tail 5 litre do botal, rio biscuit 2 peti',
+  'हाजी साहब दो पेटी टपाल दानेदार और तीन दर्जन लाइफबॉय और एक कार्टन सर्फ एक्सेल',
+  'tang 2 dabbe rooh afza 6 botal knorr noodles 1 peti aur pepsi dedh darjan'
+];
+
+let cfg = {}, products = [], retailers = [], productById = {};
+let pollTimer = null, currentView = null;
+
+async function api(path, opts = {}) {
+  const init = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } };
+  if (init.body && typeof init.body === 'object' && !(init.body instanceof FormData)) init.body = JSON.stringify(init.body);
+  const res = await fetch(path, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+function confirmDialog(title, bodyHtml, okText = 'OK') {
+  const d = $('#confirmDialog');
+  $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = bodyHtml; $('#dlgOk').textContent = okText;
+  d.showModal();
+  return new Promise(r => d.addEventListener('close', () => r(d.returnValue === 'ok'), { once: true }));
+}
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return 'abhi';
+  if (s < 3600) return `${Math.floor(s / 60)} min pehle`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ghante pehle`;
+  return new Date(iso).toLocaleDateString();
+}
+const stateChip = st => `<span class="state ${st}">${esc(STATE_LABEL[st] || st)}</span>`;
+const srcIcon = src => src === 'whatsapp'
+  ? '<span class="src" title="WhatsApp"><svg viewBox="0 0 24 24" fill="#25d366"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>WhatsApp</span>'
+  : src === 'web-audio' ? '<span class="src">🎙 Web voice</span>' : '<span class="src">⌨ Typed</span>';
+
+async function loadRefs() {
+  [cfg, products, retailers] = await Promise.all([api('/api/config'), api('/api/products'), api('/api/retailers')]);
+  productById = Object.fromEntries(products.map(p => [p.id, p]));
+  $('#bizName').textContent = cfg.business?.name || '';
+  const m = (on, label, title) => `<span class="mode ${on ? 'on' : ''}" title="${esc(title)}">${on ? '●' : '○'} ${label}</span>`;
+  $('#modes').innerHTML = m(cfg.transcribe, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) + m(cfg.bedrock, 'Bedrock', cfg.bedrockModel || 'Bedrock off: rule parser')
+    + m(cfg.store === 'dynamo', 'DynamoDB', `store: ${cfg.store}`) + m(cfg.twilio, 'WhatsApp', cfg.twilio ? 'Twilio sandbox connected' : 'Twilio off: messages simulated');
+}
+async function refreshProducts() { products = await api('/api/products'); productById = Object.fromEntries(products.map(p => [p.id, p])); }
+
+// ---------------- router ----------------
+function setTab(tab) { $$('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab)); }
+async function route() {
+  clearInterval(pollTimer); pollTimer = null;
+  const [, view, arg] = (location.hash || '#/inbox').split('/');
+  currentView = view;
+  window.scrollTo(0, 0);
+  try {
+    if (view === 'order') { setTab('inbox'); await renderOrder(decodeURIComponent(arg)); }
+    else if (view === 'new') { setTab('new'); await renderNew(); }
+    else if (view === 'picklist') { setTab('picklist'); await renderPicklist(arg ? decodeURIComponent(arg) : ''); }
+    else if (view === 'catalog') { setTab('catalog'); await renderCatalog(); }
+    else if (view === 'today') { setTab('today'); await renderToday(); }
+    else if (view === 'retailer') { setTab('today'); await renderRetailer(decodeURIComponent(arg)); }
+    else { setTab('inbox'); await renderInbox(arg || 'waiting'); }
+  } catch (e) {
+    app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
+  }
+}
+window.addEventListener('hashchange', route);
+
+async function updateBadge() {
+  try {
+    const s = await api('/api/stats');
+    const b = $('#waitBadge'); b.hidden = !s.waiting; b.textContent = s.waiting;
+    return s;
+  } catch { return null; }
+}
+
+// ---------------- inbox ----------------
+async function renderInbox(filter) {
+  const draw = async () => {
+    const orders = await api('/api/orders');
+    updateBadge();
+    const sets = {
+      waiting: orders.filter(o => WAITING.includes(o.state)),
+      approved: orders.filter(o => ['approved', 'confirmed', 'packed'].includes(o.state)),
+      all: orders
+    };
+    const list = sets[filter] || sets.waiting;
+    const unsureFirst = filter === 'waiting' ? [...list].sort((a, b) => (b.state === 'needs_review') - (a.state === 'needs_review') || a.createdAt.localeCompare(b.createdAt)) : list;
+    const next = sets.waiting.find(o => o.state !== 'transcribing' && o.state !== 'received');
+    app.innerHTML = `
+      <div class="spread"><div><h1>Inbox</h1><p class="sub">Har voice note yahan order ban kar aata hai. Approve ke baghair customer ko kuch nahi jata.</p></div>
+      ${next ? `<a class="btn primary small" href="#/order/${esc(next.id)}">Agla order →</a>` : ''}</div>
+      <div class="chips">
+        ${[['waiting', `Waiting (${sets.waiting.length})`], ['approved', `Approved (${sets.approved.length})`], ['all', `All (${orders.length})`]]
+          .map(([k, l]) => `<a class="chip ${k === filter ? 'active' : ''}" href="#/inbox/${k}">${l}</a>`).join('')}
+      </div>
+      ${unsureFirst.length ? unsureFirst.map(o => `
+        <a class="card order-card ${o.state}" href="#/order/${esc(o.id)}">
+          <div class="spread"><h3>${esc(o.shopName)}</h3>${stateChip(o.state)}</div>
+          <div class="meta">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)}${o.route ? ' · ' + esc(o.route) : ''}</div>
+          ${o.preview ? `<div class="preview">“${esc(o.preview)}…”</div>` : ''}
+          <div class="counts"><span>${o.items} items</span>${o.unsure ? `<span class="warn">${o.unsure} check karein</span>` : ''}${o.total ? `<span>${rs(o.total)}</span>` : ''}${o.error ? '<span class="warn">⚠ needs typing</span>' : ''}</div>
+        </a>`).join('') : `<div class="empty card"><p><b>Koi order baqi nahi.</b></p><p class="small">Send a WhatsApp voice note to the sandbox number, or use <a href="#/new">Naya order</a> to simulate a retailer.</p></div>`}`;
+  };
+  await draw();
+  pollTimer = setInterval(() => currentView !== 'order' && draw().catch(() => {}), 3000);
+}
+
+// ---------------- order review ----------------
+let rv = null; // { order, lines, preview, retailer }
+async function renderOrder(id) {
+  const data = await api(`/api/orders/${encodeURIComponent(id)}`);
+  rv = { order: data.order, retailer: data.retailer, audit: data.audit, lines: structuredClone(data.order.lines), preview: null, highlight: null };
+  drawOrder();
+  if (['received', 'transcribing'].includes(rv.order.state)) {
+    pollTimer = setInterval(async () => {
+      const d = await api(`/api/orders/${encodeURIComponent(id)}`);
+      if (d.order.state !== rv.order.state) { clearInterval(pollTimer); renderOrder(id); }
+    }, 2000);
+  }
+}
+
+function transcriptHtml() {
+  const text = rv.order.roman || rv.order.transcript || rv.order.text || '';
+  if (!rv.highlight) return esc(text);
+  const hw = new Set(rv.highlight.toLowerCase().split(/\s+/));
+  return text.split(/(\s+)/).map(t => hw.has(t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')) ? `<mark>${esc(t)}</mark>` : esc(t)).join('');
+}
+
+function drawOrder() {
+  const o = rv.order, r = rv.retailer || {};
+  const editable = ['parsed', 'needs_review'].includes(o.state);
+  const processing = ['received', 'transcribing'].includes(o.state);
+  app.innerHTML = `
+    <a href="#/inbox" class="small">← Inbox</a>
+    <div class="spread" style="margin-top:6px"><h1>${esc(o.shopName)}</h1>${stateChip(o.state)}</div>
+    <p class="sub">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)} · <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">${esc(o.retailerPhone)}</a>${r.route ? ' · ' + esc(r.route) : ''}${r.udhaarBalance ? ` · Baqaya ${rs(r.udhaarBalance)}` : ''}</p>
+    ${r.isNew ? `<div class="banner warn">Naya number. <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">Shop ka naam aur route add karein</a>.</div>` : ''}
+    ${o.error ? `<div class="banner ${editable ? 'warn' : 'err'}">${esc(o.error)}</div>` : ''}
+    ${processing ? `<div class="banner ok">${o.state === 'transcribing' ? 'Amazon Transcribe voice note sun raha hai… (10–30 sec)' : 'Order process ho raha hai…'}</div>` : ''}
+
+    <div class="card">
+      ${o.audio ? `<div class="audio-box"><audio controls preload="none" src="/api/orders/${encodeURIComponent(o.id)}/audio"></audio></div>` : ''}
+      ${(o.transcript || o.text) ? `<div class="transcript" id="transcript">${transcriptHtml()}</div>
+        ${o.transcript && o.roman && o.transcript !== o.roman && /[ऀ-ॿ؀-ۿ]/.test(o.transcript) ? `<details class="small muted" style="margin-top:6px"><summary>Original transcript</summary>${esc(o.transcript)}</details>` : ''}` : ''}
+      ${o.processing ? `<p class="small muted" style="margin:8px 0 0">${o.processing.transcribeSeconds ? `Transcribe ${esc(o.processing.language)}: ${o.processing.transcribeSeconds}s · ` : ''}Extracted by ${o.processing.extractor === 'bedrock' ? 'Amazon Bedrock' : 'rule parser'}${o.processing.bedrockError ? ' (Bedrock error, fell back)' : ''}</p>` : ''}
+      ${editable ? `<details ${!o.lines.length ? 'open' : ''} style="margin-top:10px"><summary class="small"><b>${o.inputType === 'audio' && !o.transcript ? 'Sun kar likhein (type what you hear)' : 'Text theek karein aur dobara parse karein'}</b></summary>
+        <textarea id="retype" placeholder="e.g. do peti tapal danedar, teen darjan lifebuoy">${esc(o.text || o.roman || '')}</textarea>
+        <button class="btn small" id="reparse" style="margin-top:6px">Parse again</button></details>` : ''}
+    </div>
+
+    ${editable ? reviewHtml() : finalHtml()}
+    ${auditHtml()}
+  `;
+  bindOrder();
+  if (editable && rv.lines.length) schedulePreview(0);
+}
+
+function productOptions(selected) {
+  return `<option value="">— product chunein —</option>` + products.map(p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} · ${rs(p.price)}/${esc(p.unit)}</option>`).join('');
+}
+
+function lineHtml(l, i) {
+  const pv = rv.preview?.lines?.find(x => x.id === l.id) || l;
+  const color = l.manual ? (l.productId ? 'green' : 'red') : (pv.color || l.color || 'red');
+  const label = { green: 'Pakka', yellow: 'Check karein', red: 'Nahi mila' }[color];
+  const alts = (l.alternatives || []).filter(a => productById[a] && a !== l.productId);
+  return `
+    <div class="line ${color}" data-id="${esc(l.id)}">
+      <div class="spread"><span class="conf ${color}">${label}${l.confidence && !l.manual ? ` · ${Math.round(l.confidence * 100)}%` : ''}</span>
+        <button class="iconbtn" data-act="remove" title="Remove line" aria-label="Remove line">×</button></div>
+      ${l.heard ? `<div class="heard" data-act="hl" title="Tap to highlight in transcript">“${esc(l.heard)}”${l.matchedAlias ? ` <span class="small">(yaad hai: ${esc(l.matchedAlias)})</span>` : ''}</div>` : ''}
+      <div class="line-grid">
+        <select data-f="productId" aria-label="Product">${productOptions(l.productId)}</select>
+        <div class="qty-row">
+          <input type="number" min="0" step="0.5" inputmode="decimal" data-f="qty" value="${esc(l.qty)}" aria-label="Quantity">
+          <select data-f="unit" aria-label="Unit">${UNITS.map(([u, t]) => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          <span></span>
+        </div>
+      </div>
+      ${alts.length && color !== 'green' ? `<div class="sugg">${alts.map(a => `<button class="chip" data-act="pick" data-pid="${a}">${esc(productById[a].name)}</button>`).join('')}</div>` : ''}
+      <div class="calc" data-calc="${esc(l.id)}">${calcHtml(pv)}</div>
+      <div data-stock="${esc(l.id)}">${stockHtml(pv)}</div>
+    </div>`;
+}
+const calcHtml = pv => pv.productId ? `<span>= <b>${pv.qtyBase}</b> ${esc(pv.baseUnit || '')}${pv.cartonSize > 1 ? ` (carton = ${pv.cartonSize})` : ''}</span><span>${rs(pv.price)} × ${pv.qtyBase} = <b>${rs(pv.lineTotal)}</b></span>` : '<span>Product chunein</span>';
+const stockHtml = pv => pv.shortfall ? `<div class="stockwarn">⚠ Stock sirf ${pv.available} ${esc(pv.baseUnit)}.
+  <button class="chip" data-act="reduce" data-n="${pv.available}">${pv.available} kar dein</button>
+  ${pv.substitute ? `<button class="chip" data-act="sub" data-pid="${pv.substitute.productId}">Badal kar ${esc(pv.substitute.name)}</button>` : ''}</div>` : '';
+
+function reviewHtml() {
+  return `
+    <h2>Items (${rv.lines.length})</h2>
+    <div id="lines">${rv.lines.map(lineHtml).join('')}</div>
+    <button class="btn small" id="addLine">+ Item add karein</button>
+    ${rv.order.notes ? `<div class="card" style="margin-top:12px"><b>Note:</b> ${esc(rv.order.notes)}</div>` : ''}
+    <h2>Customer ko jane wala message</h2>
+    <div class="wa"><div class="wa-head">To ${esc(rv.order.shopName)} · ${esc(rv.order.retailerPhone)} · ${rv.order.source === 'whatsapp' && cfg.twilio ? 'via WhatsApp' : 'simulated (not sent)'}</div>
+      <div class="wa-bubble" id="msg">…</div></div>
+    <div class="sticky-actions">
+      <ul class="blockers" id="blockers"></ul>
+      <div class="spread card" style="margin:0">
+        <div><div class="small muted">Kul</div><div class="total" id="total">…</div></div>
+        <button class="btn primary" id="approve" disabled>Approve &amp; send ✓</button>
+      </div>
+    </div>`;
+}
+
+function finalHtml() {
+  const o = rv.order;
+  const lines = o.lines || [];
+  const conf = o.confirmation;
+  const next = { approved: ['packed', 'delivered'], confirmed: ['packed', 'delivered'], packed: ['delivered'] }[o.state] || [];
+  return `
+    <h2>Items</h2>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Total</th></tr></thead>
+      <tbody>${lines.map(l => `<tr><td>${esc(l.productName || '—')}<div class="small muted">“${esc(l.heard || '')}”</div></td><td class="num">${esc(l.qty)} ${esc(({ carton: 'peti', piece: l.baseUnit || 'adad' })[l.unit] || l.unit)}<div class="small muted">${l.qtyBase} ${esc(l.baseUnit || '')}</div></td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="2">Kul</th><th class="num">${rs(o.total)}</th></tr></tfoot>
+    </table>
+    ${o.metrics ? `<p class="small muted">Approved ${o.metrics.minutesToApprove} min after it arrived · ${o.metrics.linesEdited} of ${o.metrics.linesParsed} lines edited · ${o.metrics.aliasesLearned} nicknames learned</p>` : ''}</div>
+    ${conf ? `<h2>Confirmation</h2><div class="wa"><div class="wa-head">${conf.simulated ? 'Simulated — ' + esc(conf.reason || '') : conf.error ? 'Send failed: ' + esc(conf.error) : 'Sent via WhatsApp · ' + esc(conf.sid || '')} · ${ago(conf.at)}</div><div class="wa-bubble">${esc(conf.body)}</div></div>` : ''}
+    <div class="row no-print" style="margin-top:12px">
+      ${next.map(s => `<button class="btn ${s === 'delivered' ? 'primary' : ''}" data-status="${s}">${s === 'packed' ? 'Mark packed' : 'Mark delivered'}</button>`).join('')}
+      ${!['delivered', 'cancelled'].includes(o.state) ? '<button class="btn danger" data-status="cancelled">Cancel order</button>' : ''}
+    </div>`;
+}
+
+function auditHtml() {
+  if (!rv.audit?.length) return '';
+  return `<details class="card" style="margin-top:16px"><summary><b>Audit log</b> <span class="small muted">(${rv.audit.length} steps)</span></summary>
+    <ul class="timeline" style="margin-top:10px">${rv.audit.map(a => `<li><b>${esc(STATE_LABEL[a.state] || a.state)}</b> · ${esc(a.actor)} · ${new Date(a.at).toLocaleTimeString()}
+      ${a.edits !== undefined ? `<span class="muted"> · ${a.edits} edits</span>` : ''}${a.learned?.length ? `<span class="muted"> · learned: ${esc(a.learned.join(', '))}</span>` : ''}${a.extractor ? `<span class="muted"> · ${esc(a.extractor)}</span>` : ''}${a.simulated ? '<span class="muted"> · simulated send</span>' : ''}${a.error ? `<span class="muted"> · ${esc(a.error)}</span>` : ''}</li>`).join('')}</ul></details>`;
+}
+
+function bindOrder() {
+  const id = rv.order.id;
+  $('#reparse')?.addEventListener('click', async () => {
+    const text = $('#retype').value.trim();
+    if (!text) return toast('Pehle order likhein');
+    $('#reparse').disabled = true;
+    try { await api(`/api/orders/${encodeURIComponent(id)}/reprocess`, { method: 'POST', body: { text } }); await renderOrder(id); toast('Dobara parse ho gaya'); }
+    catch (e) { toast(e.message); $('#reparse').disabled = false; }
+  });
+  $$('[data-status]').forEach(b => b.addEventListener('click', async () => {
+    const st = b.dataset.status;
+    if (st === 'cancelled' && !(await confirmDialog('Order cancel karein?', `<p>${esc(rv.order.id)} cancel ho jaye ga aur reserved stock wapas aa jaye ga.</p>`, 'Cancel order'))) return;
+    try { await api(`/api/orders/${encodeURIComponent(id)}/status`, { method: 'POST', body: { state: st } }); toast('Updated'); await renderOrder(id); }
+    catch (e) { toast(e.message); }
+  }));
+  const linesEl = $('#lines');
+  if (!linesEl) return;
+  linesEl.addEventListener('change', e => {
+    const lineEl = e.target.closest('.line'); if (!lineEl) return;
+    const l = rv.lines.find(x => x.id === lineEl.dataset.id); const f = e.target.dataset.f;
+    if (f === 'productId') { l.productId = e.target.value || null; l.manual = true; l.confidence = 1; redrawLines(); }
+    else if (f === 'unit') { l.unit = e.target.value; l.manual = l.manual || false; schedulePreview(); }
+  });
+  linesEl.addEventListener('input', e => {
+    if (e.target.dataset.f !== 'qty') return;
+    const l = rv.lines.find(x => x.id === e.target.closest('.line').dataset.id);
+    l.qty = Number(e.target.value); schedulePreview();
+  });
+  linesEl.addEventListener('click', e => {
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const lineEl = btn.closest('.line'); const l = rv.lines.find(x => x.id === lineEl.dataset.id);
+    const act = btn.dataset.act;
+    if (act === 'remove') { rv.lines = rv.lines.filter(x => x !== l); redrawLines(); }
+    if (act === 'pick' || act === 'sub') { l.productId = btn.dataset.pid; l.manual = true; l.confidence = 1; if (act === 'sub') { l.unit = 'piece'; l.qty = (rv.preview?.lines?.find(x => x.id === l.id)?.qtyBase) || l.qty; } redrawLines(); }
+    if (act === 'reduce') { const pv = rv.preview?.lines?.find(x => x.id === l.id); l.unit = 'piece'; l.qty = Number(btn.dataset.n); if (pv) l.manual = true; redrawLines(); }
+    if (act === 'hl') { rv.highlight = l.heard; const t = $('#transcript'); if (t) { t.innerHTML = transcriptHtml(); t.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }
+  });
+  $('#addLine').addEventListener('click', () => {
+    rv.lines.push({ id: 'M' + Date.now().toString(36), heard: '', productId: null, qty: 1, unit: 'carton', confidence: 1, manual: true, alternatives: [] });
+    redrawLines();
+  });
+  $('#approve').addEventListener('click', approveFlow);
+}
+function redrawLines() { $('#lines').innerHTML = rv.lines.map(lineHtml).join(''); $('h2').textContent = `Items (${rv.lines.length})`; schedulePreview(0); }
+
+let pvTimer;
+function schedulePreview(delay = 280) {
+  clearTimeout(pvTimer);
+  pvTimer = setTimeout(async () => {
+    try {
+      const pv = await api(`/api/orders/${encodeURIComponent(rv.order.id)}/preview`, { method: 'POST', body: { lines: rv.lines } });
+      rv.preview = pv;
+      for (const l of pv.lines) {
+        const c = $(`[data-calc="${CSS.escape(l.id)}"]`); if (c) c.innerHTML = calcHtml(l);
+        const s = $(`[data-stock="${CSS.escape(l.id)}"]`); if (s) s.innerHTML = stockHtml(l);
+        const el = $(`.line[data-id="${CSS.escape(l.id)}"]`);
+        const mine = rv.lines.find(x => x.id === l.id);
+        if (el && mine?.manual) { el.classList.remove('yellow', 'red', 'green'); el.classList.add(l.productId ? 'green' : 'red'); }
+      }
+      $('#msg').textContent = pv.message;
+      $('#total').textContent = rs(pv.total);
+      const unsure = rv.lines.filter(l => !l.manual && (pv.lines.find(x => x.id === l.id)?.color) === 'yellow').length;
+      const blockers = [...pv.blocking];
+      $('#blockers').innerHTML = blockers.map(b => `<li>${esc(b)}</li>`).join('') + (unsure && !blockers.length ? `<li style="color:var(--amber)">${unsure} item(s) yellow hain — check kar ke approve karein</li>` : '');
+      $('#approve').disabled = blockers.length > 0;
+    } catch (e) { toast(e.message); }
+  }, delay);
+}
+
+async function approveFlow() {
+  const pv = rv.preview; if (!pv) return;
+  const viaWa = rv.order.source === 'whatsapp' && cfg.twilio;
+  const ok = await confirmDialog('Approve karein aur bhej dein?',
+    `<p class="small">${viaWa ? 'Yeh message WhatsApp par' : 'Yeh message (simulated)'} <b>${esc(rv.order.shopName)}</b> (${esc(rv.order.retailerPhone)}) ko jaye ga. Stock reserve ho jaye ga.</p>
+     <div class="wa"><div class="wa-bubble">${esc(pv.message)}</div></div>`, viaWa ? 'Approve & send' : 'Approve');
+  if (!ok) return;
+  $('#approve').disabled = true;
+  try {
+    const res = await api(`/api/orders/${encodeURIComponent(rv.order.id)}/approve`, { method: 'POST', body: { lines: rv.lines } });
+    await refreshProducts();
+    toast(res.learned?.length ? `Approved ✓ · Naye naam yaad: ${res.learned.map(a => a.text).join(', ')}` : 'Approved ✓', 4000);
+    await renderOrder(rv.order.id);
+  } catch (e) { toast(e.message, 4000); $('#approve').disabled = false; }
+}
+
+// ---------------- new order (retailer simulator) ----------------
+async function renderNew() {
+  retailers = await api('/api/retailers');
+  app.innerHTML = `
+    <h1>Naya order</h1>
+    <p class="sub">Retailer ki taraf se order bhejein — WhatsApp sandbox ke baghair demo ke liye.</p>
+    <div class="card">
+      <label class="field" for="who">Kaun bhej raha hai? (synthetic shop)</label>
+      <select id="who">${retailers.map(r => `<option value="${esc(r.phone)}" ${r.shopName.startsWith('Shabbir') ? 'selected' : ''}>${esc(r.shopName)} · ${esc(r.route)}</option>`).join('')}</select>
+      <div class="tabs2" style="margin-top:14px">
+        <button class="chip active" data-mode="voice">🎙 Voice note</button>
+        <button class="chip" data-mode="text">⌨ Likh kar</button>
+        <button class="chip" data-mode="file">📁 Audio file</button>
+      </div>
+      <div id="modeBody"></div>
+    </div>
+    ${cfg.twilio ? `<div class="card small"><b>Real WhatsApp:</b> join the Twilio sandbox, then send a voice note to <b>${esc(cfg.twilioFrom.replace('whatsapp:', ''))}</b>. It lands in the Inbox automatically.</div>` : ''}`;
+  const body = $('#modeBody');
+  const modes = {
+    voice: () => {
+      body.innerHTML = `${!cfg.transcribe ? '<div class="banner warn small">Speech-to-text is off. You can still record; on the review screen type what you hear.</div>' : ''}
+        <button class="rec" id="rec" aria-label="Record"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <p class="small muted" style="text-align:center" id="recHint">Dabayein aur bolein — phir dobara dabayein</p>
+        <div id="recOut"></div>`;
+      let mr, chunks = [], t0, timer;
+      $('#rec').addEventListener('click', async () => {
+        if (mr && mr.state === 'recording') { mr.stop(); return; }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+          mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); chunks = [];
+          mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+          mr.onstop = () => {
+            stream.getTracks().forEach(t => t.stop()); clearInterval(timer);
+            $('#rec').classList.remove('on'); $('#recHint').textContent = 'Recorded. Dobara record karne ke liye dabayein.';
+            const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+            const url = URL.createObjectURL(blob);
+            $('#recOut').innerHTML = `<audio controls src="${url}" style="width:100%"></audio>
+              ${!cfg.transcribe ? `<label class="field">Optional: what was said (used because speech-to-text is off)</label><textarea id="saidText" placeholder="do peti tapal danedar…"></textarea>` : ''}
+              <button class="btn primary block" id="sendVoice" style="margin-top:10px">Voice note bhejein →</button>`;
+            $('#sendVoice').addEventListener('click', async () => {
+              const fd = new FormData();
+              const ext = (blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm');
+              fd.append('audio', blob, `voice.${ext}`); fd.append('phone', $('#who').value);
+              if ($('#saidText')?.value) fd.append('text', $('#saidText').value);
+              $('#sendVoice').disabled = true;
+              try { const o = await api('/api/orders/audio', { method: 'POST', body: fd }); location.hash = `#/order/${o.id}`; }
+              catch (e) { toast(e.message); $('#sendVoice').disabled = false; }
+            });
+          };
+          mr.start(); t0 = Date.now(); $('#rec').classList.add('on');
+          timer = setInterval(() => ($('#recHint').textContent = `Recording… ${Math.round((Date.now() - t0) / 1000)}s — rokne ke liye dabayein`), 500);
+        } catch (e) { toast('Mic not available: ' + e.message); }
+      });
+    },
+    text: () => {
+      body.innerHTML = `<label class="field" for="otext">Order (Roman Urdu, Urdu, Hindi ya English)</label>
+        <textarea id="otext" placeholder="do peti tapal danedar, teen darjan lifebuoy…"></textarea>
+        <p class="small muted">Samples:</p>
+        <div class="row">${SAMPLES.map((s, i) => `<button class="chip sample" data-s="${i}">${esc(s.slice(0, 60))}…</button>`).join('')}</div>
+        <button class="btn primary block" id="sendText" style="margin-top:12px">Order bhejein →</button>`;
+      body.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) $('#otext').value = SAMPLES[b.dataset.s]; });
+      $('#sendText').addEventListener('click', async () => {
+        const text = $('#otext').value.trim(); if (!text) return toast('Order likhein');
+        $('#sendText').disabled = true;
+        try { const o = await api('/api/orders/text', { method: 'POST', body: { phone: $('#who').value, text } }); location.hash = `#/order/${o.id}`; }
+        catch (e) { toast(e.message); $('#sendText').disabled = false; }
+      });
+    },
+    file: () => {
+      body.innerHTML = `<label class="field" for="afile">WhatsApp voice note (.ogg / .opus / .m4a / .mp3 / .wav)</label>
+        <input type="file" id="afile" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm">
+        <label class="field">Optional: what was said</label><textarea id="ftext"></textarea>
+        <button class="btn primary block" id="sendFile" style="margin-top:12px">Upload →</button>`;
+      $('#sendFile').addEventListener('click', async () => {
+        const f = $('#afile').files[0]; if (!f) return toast('File chunein');
+        const fd = new FormData(); fd.append('audio', f); fd.append('phone', $('#who').value);
+        if ($('#ftext').value) fd.append('text', $('#ftext').value);
+        $('#sendFile').disabled = true;
+        try { const o = await api('/api/orders/audio', { method: 'POST', body: fd }); location.hash = `#/order/${o.id}`; }
+        catch (e) { toast(e.message); $('#sendFile').disabled = false; }
+      });
+    }
+  };
+  $$('[data-mode]').forEach(b => b.addEventListener('click', () => {
+    $$('[data-mode]').forEach(x => x.classList.toggle('active', x === b)); modes[b.dataset.mode]();
+  }));
+  modes.voice();
+}
+
+// ---------------- pick list ----------------
+async function renderPicklist(routeName) {
+  retailers = await api('/api/retailers');
+  const routes = [...new Set(retailers.map(r => r.route))].sort();
+  const pl = await api('/api/picklist' + (routeName ? `?route=${encodeURIComponent(routeName)}` : ''));
+  const biz = cfg.business?.name || '';
+  app.innerHTML = `
+    <div class="spread"><div><h1>Pick list</h1><p class="sub">Approved orders, packing ke liye. ${esc(pl.route)}</p></div>
+      <button class="btn small no-print" onclick="window.print()">Print</button></div>
+    <div class="chips no-print">
+      <a class="chip ${!routeName ? 'active' : ''}" href="#/picklist">All</a>
+      ${routes.map(r => `<a class="chip ${r === routeName ? 'active' : ''}" href="#/picklist/${encodeURIComponent(r)}">${esc(r)}</a>`).join('')}
+    </div>
+    ${pl.items.length ? `
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Item</th><th class="num">Peti</th><th class="num">Khula</th><th class="num">Total</th><th class="num">Shops</th></tr></thead>
+      <tbody>${pl.items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${i.cartons}</td><td class="num">${i.loose}</td><td class="num">${i.qtyBase} ${esc(i.unit)}</td><td class="num">${i.shops}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <div class="row no-print" style="margin-bottom:8px"><button class="btn small" id="allPacked">Sab packed mark karein</button></div>
+    <h2>Challans (${pl.orders.length})</h2>
+    ${pl.orders.map(o => `<div class="card challan">
+      <div class="spread"><div><b>${esc(o.shopName)}</b><div class="small muted">${esc(o.id)} · ${esc(o.retailerPhone)} · ${esc(o.route)}</div></div><div class="small muted">${esc(biz)}<br>${new Date().toLocaleDateString()}</div></div>
+      <table style="margin-top:8px"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+      <tbody>${o.lines.map(l => `<tr><td>${esc(l.productName)}</td><td class="num">${l.qtyBase} ${esc(l.baseUnit)}</td><td class="num">${rs(l.price)}</td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="3">Total</th><th class="num">${rs(o.total)}</th></tr></tfoot></table>
+      <p class="small muted">Received by: ____________ &nbsp; · SYNTHETIC DEMO DATA</p>
+    </div>`).join('')}` : '<div class="empty card">Abhi koi approved order nahi.</div>'}`;
+  $('#allPacked')?.addEventListener('click', async () => {
+    for (const o of pl.orders) await api(`/api/orders/${encodeURIComponent(o.id)}/status`, { method: 'POST', body: { state: 'packed' } }).catch(() => {});
+    toast(`${pl.orders.length} orders packed`); renderPicklist(routeName);
+  });
+}
+
+// ---------------- catalog & aliases ----------------
+async function renderCatalog() {
+  await refreshProducts();
+  const aliases = await api('/api/aliases');
+  const learned = aliases.filter(a => a.addedBy !== 'seed');
+  app.innerHTML = `
+    <h1>Catalog</h1>
+    <p class="sub">Products, stock aur customers ke istemal kiye naam (nicknames). Har correction se naam yaad hota hai.</p>
+    <h2>Nicknames (${aliases.length}) · ${learned.length} learned</h2>
+    <div class="card">
+      <div class="row" style="align-items:stretch">
+        <input type="text" id="aliasText" placeholder="e.g. laal dabba chai" style="flex:1;min-width:160px">
+        <select id="aliasProduct" style="flex:1;min-width:180px">${productOptions('')}</select>
+        <button class="btn small" id="addAlias">Add</button>
+      </div>
+      <div class="table-wrap" style="margin-top:10px"><table>
+        <thead><tr><th>Customer kehta hai</th><th>Matlab</th><th>Source</th><th></th></tr></thead>
+        <tbody>${aliases.map(a => `<tr class="${a.addedBy !== 'seed' ? 'alias-new' : ''}"><td><b>${esc(a.text)}</b></td><td>${esc(productById[a.productId]?.name || a.productId)}</td>
+          <td class="small muted">${a.addedBy === 'seed' ? 'seed' : `learned${a.fromOrder ? ' · ' + esc(a.fromOrder) : ''}`}</td>
+          <td><button class="btn small ghost" data-del="${esc(a.text)}" aria-label="Delete">×</button></td></tr>`).join('')}</tbody>
+      </table></div>
+    </div>
+    <h2>Products (${products.length})</h2>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Product</th><th class="num">Price</th><th class="num">Carton</th><th class="num">Stock</th></tr></thead>
+      <tbody>${products.map(p => `<tr><td>${esc(p.name)}<div class="small muted">${esc(p.id)} · ${esc((p.keywords || []).join(', '))}</div></td>
+        <td class="num">${rs(p.price)}<div class="small muted">/${esc(p.unit)}</div></td><td class="num">${p.cartonSize}</td>
+        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.stock}" data-stock-id="${p.id}" aria-label="Stock for ${esc(p.name)}" ${p.stock < p.cartonSize ? 'style="border-color:var(--red)"' : ''}></td></tr>`).join('')}</tbody>
+    </table></div>`;
+  $('#addAlias').addEventListener('click', async () => {
+    const text = $('#aliasText').value.trim(), productId = $('#aliasProduct').value;
+    if (!text || !productId) return toast('Naam aur product dono chahiye');
+    await api('/api/aliases', { method: 'POST', body: { text, productId } }); toast('Nickname saved'); renderCatalog();
+  });
+  $$('[data-del]').forEach(b => b.addEventListener('click', async () => {
+    await api(`/api/aliases/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' }); toast('Nickname removed'); renderCatalog();
+  }));
+  $$('[data-stock-id]').forEach(inp => inp.addEventListener('change', async () => {
+    await api(`/api/products/${inp.dataset.stockId}`, { method: 'PATCH', body: { stock: Number(inp.value) } }); toast('Stock updated');
+  }));
+}
+
+// ---------------- today ----------------
+async function renderToday() {
+  const [s, rets, auditRows] = await Promise.all([api('/api/stats'), api('/api/retailers'), api('/api/audit')]);
+  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+  app.innerHTML = `
+    <h1>Aaj ka hisaab</h1>
+    <p class="sub">Orders, waqt ki bachat aur stock — ek nazar mein.</p>
+    <div class="tiles">
+      ${tile(s.waiting, 'Orders waiting for you')}
+      ${tile(s.waiting ? s.oldestWaitingMin + ' min' : '—', 'Oldest waiting')}
+      ${tile(s.todayOrders, 'Orders today')}
+      ${tile(rs(s.todayValue), 'Approved value today')}
+      ${tile(s.avgMinutesToApprove ?? '—', 'Avg minutes, note → approved')}
+      ${tile(s.lineAccuracy != null ? s.lineAccuracy + '%' : '—', 'Lines approved without edits')}
+      ${tile(s.aliasesLearned, 'Nicknames learned')}
+      ${tile(s.byState.delivered, 'Delivered')}
+      ${tile(s.lowStock.length, 'Low-stock items')}
+    </div>
+    ${s.lowStock.length ? `<h2>Stock kam hai</h2><div class="card">${s.lowStock.map(p => `<div class="spread"><span>${esc(p.name)}</span><b class="mono">${p.stock} ${esc(p.unit)}</b></div>`).join('')}</div>` : ''}
+    <h2>Retailers aur baqaya (udhaar)</h2>
+    <div class="card table-wrap"><table><thead><tr><th>Shop</th><th>Route</th><th class="num">Baqaya</th></tr></thead>
+      <tbody>${rets.sort((a, b) => b.udhaarBalance - a.udhaarBalance).map(r => `<tr><td><a href="#/retailer/${encodeURIComponent(r.phone)}">${esc(r.shopName)}</a>${r.isNew ? ' <span class="state needs_review">new</span>' : ''}</td><td>${esc(r.route)}</td><td class="num">${rs(r.udhaarBalance)}</td></tr>`).join('')}</tbody></table></div>
+    <h2>Recent activity</h2>
+    <div class="card"><ul class="timeline">${auditRows.slice(0, 15).map(a => `<li><a href="#/order/${encodeURIComponent(a.orderId)}">${esc(a.orderId)}</a> · <b>${esc(STATE_LABEL[a.state] || a.state)}</b> · ${esc(a.actor)} · ${ago(a.at)}</li>`).join('') || '<li>Nothing yet</li>'}</ul></div>
+    ${cfg.allowReset ? '<button class="btn danger small no-print" id="reset" style="margin-top:12px">Reset demo data</button>' : ''}
+    <p class="small muted">AWS region ${esc(cfg.region)} · store ${esc(cfg.store)} · all data synthetic.</p>`;
+  $('#reset')?.addEventListener('click', async () => {
+    if (!(await confirmDialog('Reset demo data?', '<p>All orders, learned nicknames and stock changes go back to the seed data. This cannot be undone.</p>', 'Reset'))) return;
+    await api('/api/reset', { method: 'POST' }); await loadRefs(); toast('Demo reset'); renderToday();
+  });
+}
+
+async function renderRetailer(phone) {
+  const d = await api(`/api/retailers/${encodeURIComponent(phone)}`);
+  const r = d.retailer;
+  app.innerHTML = `
+    <a href="#/today" class="small">← Today</a>
+    <h1>${esc(r.shopName)}</h1>
+    <p class="sub">${esc(r.phone)} · Baqaya ${rs(r.udhaarBalance)}</p>
+    <div class="card">
+      <label class="field">Shop name</label><input type="text" id="rName" value="${esc(r.shopName)}">
+      <label class="field">Owner</label><input type="text" id="rOwner" value="${esc(r.owner)}">
+      <label class="field">Route</label><input type="text" id="rRoute" value="${esc(r.route)}" list="routes">
+      <datalist id="routes"><option>Route A</option><option>Route B</option><option>Route C</option></datalist>
+      <button class="btn primary small" id="saveR" style="margin-top:10px">Save</button>
+    </div>
+    <h2>Orders (${d.orders.length})</h2>
+    ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} items${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || '<p class="muted">No orders yet.</p>'}
+    <h2>WhatsApp messages</h2>
+    <div class="wa">${d.messages.map(m => `<div class="wa-bubble" style="${m.direction === 'in' ? 'margin-left:0;margin-right:auto;background:#fff' : ''};margin-bottom:8px">${esc(m.body || (m.media ? '🎙 voice note' : ''))}<div class="small muted">${ago(m.at)}${m.simulated ? ' · simulated' : ''}</div></div>`).join('') || '<p class="small muted">No messages.</p>'}</div>`;
+  $('#saveR').addEventListener('click', async () => {
+    await api(`/api/retailers/${encodeURIComponent(phone)}`, { method: 'PATCH', body: { shopName: $('#rName').value, owner: $('#rOwner').value, route: $('#rRoute').value } });
+    toast('Saved'); renderRetailer(phone);
+  });
+}
+
+// ---------------- boot ----------------
+(async () => {
+  try { await loadRefs(); } catch (e) { app.innerHTML = `<div class="banner err">Server not reachable: ${esc(e.message)}</div>`; return; }
+  updateBadge(); setInterval(updateBadge, 5000);
+  route();
+})();
