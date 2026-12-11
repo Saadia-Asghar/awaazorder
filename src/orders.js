@@ -18,12 +18,13 @@ export async function audit(orderId, state, actor, detail = {}) {
 
 async function nextOrderId() {
   const orders = await store.all('orders');
-  const max = orders.reduce((m, o) => Math.max(m, Number(String(o.id).split('-')[1]) || 1000), 1000);
+  const max = orders.filter(o => String(o.id).startsWith('AO-')).reduce((m, o) => Math.max(m, Number(String(o.id).split('-')[1]) || 1000), 1000);
   return `AO-${max + 1}`;
 }
 
 export async function findOrCreateRetailer(phone) {
-  const clean = String(phone || '').replace(/^whatsapp:/, '').trim() || '+920000000000';
+  let clean = String(phone || '').replace(/^whatsapp:/, '').replace(/[\s-]/g, '') || '+920000000000';
+  if (/^\d{10,15}$/.test(clean)) clean = '+' + clean; // "+" lost in form encoding
   let r = await store.get('retailers', clean);
   if (!r) {
     r = { phone: clean, shopName: `New shop …${clean.slice(-4)}`, owner: '', area: '', route: 'Unassigned', udhaarBalance: 0, isNew: true, synthetic: true };
@@ -315,7 +316,7 @@ export async function stats() {
   const [orders, products, aliases] = await Promise.all([store.all('orders'), store.all('products'), store.all('aliases')]);
   const today = new Date().toISOString().slice(0, 10);
   const todays = orders.filter(o => o.createdAt.slice(0, 10) === today);
-  const approved = orders.filter(o => o.approvedAt);
+  const approved = orders.filter(o => o.approvedAt && o.metrics); // live orders only, not seeded history
   const byState = Object.fromEntries(STATES.map(s => [s, orders.filter(o => o.state === s).length]));
   const linesParsed = approved.reduce((s, o) => s + (o.metrics?.linesParsed || 0), 0);
   const linesEdited = approved.reduce((s, o) => s + (o.metrics?.linesEdited || 0), 0);
@@ -326,6 +327,7 @@ export async function stats() {
     waiting: waiting.length,
     oldestWaitingMin,
     todayOrders: todays.length,
+    deliveredToday: orders.filter(o => o.deliveredAt && o.deliveredAt.slice(0, 10) === today && o.source !== 'history').length,
     todayValue: todays.filter(o => o.approvedAt).reduce((s, o) => s + (o.total || 0), 0),
     avgMinutesToApprove: approved.length ? Math.round(approved.reduce((s, o) => s + (o.metrics?.minutesToApprove || 0), 0) / approved.length * 10) / 10 : null,
     lineAccuracy: linesParsed ? Math.round((1 - Math.min(linesEdited, linesParsed) / linesParsed) * 100) : null,

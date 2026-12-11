@@ -158,3 +158,4 @@ dialog::backdrop { background: rgba(10,20,15,.45); }
   .card { box-shadow: none; border-color: #999; }
   .challan { page-break-after: always; }
 }
+dialog { max-height: 92vh; overflow: auto; }

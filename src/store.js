@@ -9,22 +9,65 @@ export const DATA_DIR = path.join(__dirname, '..', 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SEED_FILE = path.join(DATA_DIR, 'seed.json');
 
-export const COLLECTIONS = ['products', 'aliases', 'retailers', 'orders', 'audit', 'messages'];
-const KEY = { products: 'id', aliases: 'text', retailers: 'phone', orders: 'id', audit: 'id', messages: 'id' };
+export const COLLECTIONS = ['products', 'aliases', 'retailers', 'orders', 'audit', 'messages', 'payments', 'nudges'];
+const KEY = { products: 'id', aliases: 'text', retailers: 'phone', orders: 'id', audit: 'id', messages: 'id', payments: 'id', nudges: 'id' };
 
 export function loadSeed() {
   return JSON.parse(fs.readFileSync(SEED_FILE, 'utf8'));
 }
 
+// Deterministic pseudo-random numbers so every reset gives the same synthetic history
+function prng(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const DAY = 86400000;
+
+// ~5 weeks of SYNTHETIC delivered orders: each shop has a few usual items and a usual gap between orders
+export function generateHistory(products, retailers, nowMs = Date.now()) {
+  const rand = prng(2026);
+  const pick = arr => arr[Math.floor(rand() * arr.length)];
+  const staples = products.filter(p => !['P026', 'P027', 'P028'].includes(p.id));
+  const orders = [];
+  retailers.forEach((r, ri) => {
+    const usual = [];
+    while (usual.length < 3 + (ri % 3)) { const p = pick(staples); if (!usual.includes(p)) usual.push(p); }
+    const cadence = 5 + (ri % 4) * 1.5;                       // days between orders
+    const overdueBy = ri % 2 === 0 ? 1.5 + rand() * 3 : -2;    // half the shops are due for a reorder
+    let t = nowMs - (cadence + overdueBy) * DAY;               // last order
+    const dates = [];
+    while (t > nowMs - 36 * DAY) { dates.unshift(t); t -= (cadence + (rand() - 0.5) * 2) * DAY; }
+    dates.forEach((when, oi) => {
+      const lines = usual.filter(() => rand() < 0.85).map((p, li) => {
+        const unit = p.cartonSize >= 24 && rand() < 0.5 ? 'darjan' : 'carton';
+        const qty = unit === 'darjan' ? 1 + Math.floor(rand() * 4) : 1 + Math.floor(rand() * 2);
+        const qtyBase = unit === 'darjan' ? qty * 12 : qty * p.cartonSize;
+        return { id: `H${ri}-${oi}-${li}`, heard: '', productId: p.id, productName: p.name, qty, unit, qtyBase, price: p.price, lineTotal: qtyBase * p.price,
+          baseUnit: p.unit, cartonSize: p.cartonSize, confidence: 1, color: 'green', source: 'history' };
+      });
+      if (!lines.length) return;
+      const createdAt = new Date(when).toISOString();
+      orders.push({ id: `H-${100 + ri}-${oi + 1}`, retailerPhone: r.phone, shopName: r.shopName, route: r.route, source: 'history', inputType: 'text',
+        text: '', transcript: '', roman: '', lines, parsedLines: [], notes: '', state: 'delivered', createdAt, updatedAt: createdAt,
+        approvedAt: createdAt, deliveredAt: new Date(when + DAY).toISOString(), total: lines.reduce((s, l) => s + l.lineTotal, 0), synthetic: true });
+    });
+  });
+  return orders;
+}
+
 export function seedRecords() {
   const seed = loadSeed();
+  const nowMs = Date.now();
+  const products = seed.products.map(p => ({ ...p, synthetic: true }));
+  const retailers = seed.retailers.map((r, i) => ({ ...r, synthetic: true, lastPaymentAt: r.udhaarBalance ? new Date(nowMs - (6 + i * 3) * DAY).toISOString() : null }));
   return {
-    products: seed.products.map(p => ({ ...p, synthetic: true })),
+    products,
     aliases: seed.aliases.map(a => ({ ...a, text: a.text.toLowerCase(), addedBy: 'seed', timesUsed: 0 })),
-    retailers: seed.retailers.map(r => ({ ...r, synthetic: true })),
-    orders: [],
+    retailers,
+    orders: generateHistory(products, retailers, nowMs),
     audit: [],
-    messages: []
+    messages: [],
+    payments: [],
+    nudges: []
   };
 }
 

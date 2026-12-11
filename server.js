@@ -4,10 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, twilioEnabled, s3Enabled } from './src/config.js';
 import { store, loadSeed } from './src/store.js';
-import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer } from './src/orders.js';
+import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer, audit } from './src/orders.js';
 import { readAudio } from './src/transcribe.js';
 import { downloadMedia, validSignature, twiml } from './src/twilio.js';
 import { normalizeText } from './src/parser.js';
+import { growthSummary, sendReminder, recordPayment } from './src/nudges.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -59,7 +60,8 @@ app.get('/api/retailers/:phone', wrap(async (req, res) => {
   if (!r) return res.status(404).json({ error: 'Not found' });
   const orders = (await store.all('orders')).filter(o => o.retailerPhone === r.phone).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const messages = (await store.all('messages')).filter(m => m.phone === r.phone).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30);
-  res.json({ retailer: r, orders, messages });
+  const payments = (await store.all('payments')).filter(p => p.phone === r.phone).sort((a, b) => b.at.localeCompare(a.at));
+  res.json({ retailer: r, orders, messages, payments });
 }));
 app.patch('/api/retailers/:phone', wrap(async (req, res) => {
   const r = await store.get('retailers', req.params.phone);
@@ -71,10 +73,10 @@ app.patch('/api/retailers/:phone', wrap(async (req, res) => {
 
 // ---------- orders ----------
 app.get('/api/orders', wrap(async (req, res) => {
-  const orders = (await store.all('orders')).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const orders = (await store.all('orders')).filter(o => req.query.history || o.source !== 'history').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   res.json(orders.map(o => ({
     id: o.id, shopName: o.shopName, retailerPhone: o.retailerPhone, route: o.route, source: o.source, inputType: o.inputType,
-    state: o.state, createdAt: o.createdAt, updatedAt: o.updatedAt, total: o.total, error: o.error,
+    state: o.state, createdAt: o.createdAt, updatedAt: o.updatedAt, total: o.total, error: o.error, retailerReply: o.retailerReply,
     items: o.lines.length, unsure: o.lines.filter(l => l.color !== 'green' || l.shortfall).length,
     preview: (o.roman || o.transcript || o.text || '').slice(0, 90)
   })));
@@ -112,6 +114,12 @@ app.get('/api/orders/:id/audio', wrap(async (req, res) => {
   res.set('Content-Type', o.audio.mime || 'audio/ogg').set('Cache-Control', 'private, max-age=3600').send(buf);
 }));
 
+// ---------- growth: reorder nudges & udhaar (owner-approved sends only) ----------
+app.get('/api/growth', wrap(async (req, res) => res.json(await growthSummary())));
+app.post('/api/reminders/send', wrap(async (req, res) => res.json(await sendReminder({ type: req.body.type, phone: req.body.phone, body: req.body.body, actor: req.body.actor || 'owner' }))));
+app.post('/api/retailers/:phone/payment', wrap(async (req, res) => res.json(await recordPayment(req.params.phone, req.body, req.body.actor || 'owner'))));
+app.get('/api/payments', wrap(async (req, res) => res.json((await store.all('payments')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100))));
+
 app.get('/api/stats', wrap(async (req, res) => res.json(await stats())));
 app.get('/api/picklist', wrap(async (req, res) => res.json(await pickList(req.query.route))));
 app.get('/api/audit', wrap(async (req, res) => res.json((await store.all('audit')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200))));
@@ -122,13 +130,13 @@ app.post('/api/reset', wrap(async (req, res) => {
 }));
 
 // ---------- Twilio WhatsApp webhook ----------
+const CHANGE_WORDS = /\b(cancel|cancle|kansal|nahi chahiye|nahin chahiye|nai chahiye|mat bhejo|mat bhejna|ruk jao|ruko|band karo|change|tabdeeli|badal)\b/i;
 const ACK_WORDS = /^(ok|okay|theek|thik|theek hai|thik hai|haan|han|ji|jee|shukriya|thanks|thank you|jazakallah|done|👍)[\s.!]*$/i;
 app.post('/webhooks/whatsapp', wrap(async (req, res) => {
   if (!validSignature(req)) return res.status(403).send('Bad signature');
-  const from = String(req.body.From || '').replace(/^whatsapp:/, '');
   const numMedia = Number(req.body.NumMedia || 0);
   const body = String(req.body.Body || '').trim();
-  await findOrCreateRetailer(from);
+  const from = (await findOrCreateRetailer(req.body.From)).phone;
   await store.put('messages', { id: `in-${req.body.MessageSid || Date.now()}`, direction: 'in', phone: from, body, media: numMedia, at: new Date().toISOString() });
 
   res.type('text/xml');
@@ -136,6 +144,17 @@ app.post('/webhooks/whatsapp', wrap(async (req, res) => {
     const buffer = await downloadMedia(req.body.MediaUrl0);
     const order = await createOrder({ phone: from, source: 'whatsapp', audio: { buffer, mime: req.body.MediaContentType0, filename: 'voice.ogg' } });
     return res.send(twiml(`Aap ka order mil gaya (${order.id}). Check kar ke confirm karte hain. — Awaaz Order demo`));
+  }
+  // "cancel" / "nahi chahiye" / "ruk jao": flag the shop's latest open order for the owner; never auto-cancel
+  if (body && CHANGE_WORDS.test(body)) {
+    const open = (await store.all('orders')).filter(o => o.retailerPhone === from && ['received', 'transcribing', 'parsed', 'needs_review', 'approved', 'confirmed', 'packed'].includes(o.state))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    if (open) {
+      open.retailerReply = { body, at: new Date().toISOString() };
+      await store.put('orders', open);
+      await audit(open.id, 'retailer_reply', 'retailer', { body });
+      return res.send(twiml(`Theek hai, aap ka paigham (${open.id}) owner tak pohncha diya. Woh jald raabta karein ge.`));
+    }
   }
   if (body && !ACK_WORDS.test(body) && body.split(/\s+/).length >= 2) {
     const order = await createOrder({ phone: from, source: 'whatsapp', text: body });

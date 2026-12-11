@@ -6,7 +6,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const rs = n => 'Rs ' + Math.round(Number(n) || 0).toLocaleString('en-US');
 const STATE_LABEL = {
   received: 'Mil gaya', transcribing: 'Sun raha hai…', parsed: 'Ready to approve', needs_review: 'Check karein',
-  approved: 'Approved', confirmed: 'Confirmed', packed: 'Packed', delivered: 'Delivered', cancelled: 'Cancelled', failed: 'Failed'
+  approved: 'Approved', confirmed: 'Confirmed', packed: 'Packed', delivered: 'Delivered', cancelled: 'Cancelled', failed: 'Failed', retailer_reply: 'Retailer ka jawab'
 };
 const UNITS = [['carton', 'peti / carton'], ['darjan', 'darjan (12)'], ['dabba', 'dabba'], ['piece', 'adad / packet'], ['kg', 'kg'], ['litre', 'litre']];
 const WAITING = ['received', 'transcribing', 'parsed', 'needs_review'];
@@ -75,6 +75,7 @@ async function route() {
     else if (view === 'catalog') { setTab('catalog'); await renderCatalog(); }
     else if (view === 'today') { setTab('today'); await renderToday(); }
     else if (view === 'retailer') { setTab('today'); await renderRetailer(decodeURIComponent(arg)); }
+    else if (view === 'growth') { setTab('growth'); await renderGrowth(); }
     else { setTab('inbox'); await renderInbox(arg || 'waiting'); }
   } catch (e) {
     app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
@@ -115,7 +116,7 @@ async function renderInbox(filter) {
           <div class="spread"><h3>${esc(o.shopName)}</h3>${stateChip(o.state)}</div>
           <div class="meta">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)}${o.route ? ' · ' + esc(o.route) : ''}</div>
           ${o.preview ? `<div class="preview">“${esc(o.preview)}…”</div>` : ''}
-          <div class="counts"><span>${o.items} items</span>${o.unsure ? `<span class="warn">${o.unsure} check karein</span>` : ''}${o.total ? `<span>${rs(o.total)}</span>` : ''}${o.error ? '<span class="warn">⚠ needs typing</span>' : ''}</div>
+          <div class="counts"><span>${o.items} items</span>${o.unsure ? `<span class="warn">${o.unsure} check karein</span>` : ''}${o.total ? `<span>${rs(o.total)}</span>` : ''}${o.error ? '<span class="warn">⚠ needs typing</span>' : ''}${o.retailerReply ? '<span class="warn">💬 retailer replied</span>' : ''}</div>
         </a>`).join('') : `<div class="empty card"><p><b>Koi order baqi nahi.</b></p><p class="small">Send a WhatsApp voice note to the sandbox number, or use <a href="#/new">Naya order</a> to simulate a retailer.</p></div>`}`;
   };
   await draw();
@@ -151,6 +152,7 @@ function drawOrder() {
     <a href="#/inbox" class="small">← Inbox</a>
     <div class="spread" style="margin-top:6px"><h1>${esc(o.shopName)}</h1>${stateChip(o.state)}</div>
     <p class="sub">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)} · <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">${esc(o.retailerPhone)}</a>${r.route ? ' · ' + esc(r.route) : ''}${r.udhaarBalance ? ` · Baqaya ${rs(r.udhaarBalance)}` : ''}</p>
+    ${o.retailerReply ? `<div class="banner err"><b>Retailer ka jawab (${ago(o.retailerReply.at)}):</b> “${esc(o.retailerReply.body)}” — call kar ke confirm karein; order khud cancel nahi hota.</div>` : ''}
     ${r.isNew ? `<div class="banner warn">Naya number. <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">Shop ka naam aur route add karein</a>.</div>` : ''}
     ${o.error ? `<div class="banner ${editable ? 'warn' : 'err'}">${esc(o.error)}</div>` : ''}
     ${processing ? `<div class="banner ok">${o.state === 'transcribing' ? 'Amazon Transcribe voice note sun raha hai… (10–30 sec)' : 'Order process ho raha hai…'}</div>` : ''}
@@ -514,7 +516,7 @@ async function renderToday() {
       ${tile(s.avgMinutesToApprove ?? '—', 'Avg minutes, note → approved')}
       ${tile(s.lineAccuracy != null ? s.lineAccuracy + '%' : '—', 'Lines approved without edits')}
       ${tile(s.aliasesLearned, 'Nicknames learned')}
-      ${tile(s.byState.delivered, 'Delivered')}
+      ${tile(s.deliveredToday, 'Delivered today')}
       ${tile(s.lowStock.length, 'Low-stock items')}
     </div>
     ${s.lowStock.length ? `<h2>Stock kam hai</h2><div class="card">${s.lowStock.map(p => `<div class="spread"><span>${esc(p.name)}</span><b class="mono">${p.stock} ${esc(p.unit)}</b></div>`).join('')}</div>` : ''}
@@ -545,19 +547,105 @@ async function renderRetailer(phone) {
       <datalist id="routes"><option>Route A</option><option>Route B</option><option>Route C</option></datalist>
       <button class="btn primary small" id="saveR" style="margin-top:10px">Save</button>
     </div>
+    <div class="row"><button class="btn small" id="payR">Payment record karein</button></div>
+    ${d.payments?.length ? `<h2>Payments</h2><div class="card table-wrap"><table><thead><tr><th>Date</th><th>Tareeqa</th><th class="num">Raqam</th><th class="num">Baqaya</th></tr></thead>
+      <tbody>${d.payments.map(p => `<tr><td>${new Date(p.at).toLocaleDateString()}</td><td>${esc(p.method)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</td><td class="num">${rs(p.amount)}</td><td class="num">${rs(p.balanceAfter)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h2>Orders (${d.orders.length})</h2>
     ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} items${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || '<p class="muted">No orders yet.</p>'}
     <h2>WhatsApp messages</h2>
     <div class="wa">${d.messages.map(m => `<div class="wa-bubble" style="${m.direction === 'in' ? 'margin-left:0;margin-right:auto;background:#fff' : ''};margin-bottom:8px">${esc(m.body || (m.media ? '🎙 voice note' : ''))}<div class="small muted">${ago(m.at)}${m.simulated ? ' · simulated' : ''}</div></div>`).join('') || '<p class="small muted">No messages.</p>'}</div>`;
+  $('#payR').addEventListener('click', async () => { if (await paymentDialog(r.phone, r.shopName, r.udhaarBalance)) renderRetailer(phone); });
   $('#saveR').addEventListener('click', async () => {
     await api(`/api/retailers/${encodeURIComponent(phone)}`, { method: 'PATCH', body: { shopName: $('#rName').value, owner: $('#rOwner').value, route: $('#rRoute').value } });
     toast('Saved'); renderRetailer(phone);
   });
 }
 
+// ---------------- reminders: reorder nudges & udhaar ----------------
+async function updateGrowthBadge() {
+  try {
+    const g = await api('/api/growth');
+    const n = g.reorders.filter(x => !x.contactedRecently).length + g.udhaar.filter(x => !x.contactedRecently).length;
+    const b = $('#growBadge'); b.hidden = !n; b.textContent = n;
+    return g;
+  } catch { return null; }
+}
+
+async function editAndSend(type, item) {
+  const viaWa = cfg.twilio;
+  const ok = await confirmDialog(type === 'reorder' ? 'Dobara order ka paigham' : 'Baqaya yaad-dahani',
+    `<p class="small">${viaWa ? 'WhatsApp par' : 'Simulated (Twilio off):'} <b>${esc(item.shopName)}</b> (${esc(item.phone)}) ko jaye ga. Message theek kar sakte hain.</p>
+     <textarea id="remBody" style="min-height:220px">${esc(item.body)}</textarea>`, viaWa ? 'Approve & send' : 'Approve');
+  if (!ok) return false;
+  try {
+    const r = await api('/api/reminders/send', { method: 'POST', body: { type, phone: item.phone, body: $('#remBody').value } });
+    toast(r.simulated ? 'Approved · simulated send (Twilio off)' : 'Sent on WhatsApp ✓');
+    updateGrowthBadge();
+    return true;
+  } catch (e) { toast(e.message, 4000); return false; }
+}
+
+async function paymentDialog(phone, shopName, balance) {
+  const ok = await confirmDialog(`Payment — ${shopName}`,
+    `<p class="small">Abhi baqaya: <b>${rs(balance)}</b></p>
+     <label class="field" for="payAmt">Raqam (Rs)</label><input type="number" id="payAmt" min="1" inputmode="numeric" value="${Math.max(0, Math.round(balance))}">
+     <label class="field" for="payMethod">Tareeqa</label>
+     <select id="payMethod"><option value="cash">Naqad (cash)</option><option value="jazzcash">JazzCash</option><option value="easypaisa">Easypaisa</option><option value="bank">Bank / Raast</option></select>
+     <label class="field" for="payNote">Note (optional)</label><input type="text" id="payNote" placeholder="e.g. TID ya rider ka naam">`, 'Record payment');
+  if (!ok) return false;
+  try {
+    const r = await api(`/api/retailers/${encodeURIComponent(phone)}/payment`, { method: 'POST', body: { amount: Number($('#payAmt').value), method: $('#payMethod').value, note: $('#payNote').value } });
+    toast(`Payment saved · naya baqaya ${rs(r.retailer.udhaarBalance)}`);
+    return true;
+  } catch (e) { toast(e.message, 4000); return false; }
+}
+
+async function renderGrowth() {
+  const g = await updateGrowthBadge() || await api('/api/growth');
+  const dueR = g.reorders.filter(x => !x.contactedRecently), dueU = g.udhaar.filter(x => !x.contactedRecently);
+  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+  const unitW = u => ({ carton: 'peti', darjan: 'darjan', dabba: 'dabba', kg: 'kg', litre: 'litre' }[u] || 'adad');
+  app.innerHTML = `
+    <h1>Reminders</h1>
+    <p class="sub">Har dukaan ke apne order ke hisaab se: kis ka dobara order ka waqt hai, aur kis ka baqaya. Har message aap dekh kar approve karte hain.</p>
+    <div class="tiles">
+      ${tile(dueR.length, 'Shops due to reorder')}
+      ${tile(rs(g.dueValue), 'Expected value of those orders')}
+      ${tile(rs(g.udhaarTotal), 'Udhaar to collect (7+ days)')}
+    </div>
+
+    <h2>Dobara order ka waqt (${g.reorders.length})</h2>
+    ${g.reorders.length ? g.reorders.map((x, i) => `
+      <div class="card">
+        <div class="spread"><div><b>${esc(x.shopName)}</b><div class="small muted">${esc(x.route)} · har ~${x.intervalDays} din · aakhri order ${Math.floor(x.daysSince)} din pehle${x.overdueDays > 0 ? ` · <b style="color:var(--amber)">${Math.ceil(x.overdueDays)} din late</b>` : ''}</div></div>
+          ${x.contactedRecently ? '<span class="state approved">Bheja ja chuka</span>' : '<span class="state needs_review">Due</span>'}</div>
+        <ul class="small" style="margin:8px 0 8px 18px;padding:0">${x.items.map(it => `<li>${esc(it.qty)} ${unitW(it.unit)} ${esc(it.name)} <span class="muted">· ${it.timesOrdered}/${x.pastOrders} orders${it.stock < it.qtyBase ? ' · <b style="color:var(--red)">stock kam</b>' : ''}</span></li>`).join('')}</ul>
+        <div class="spread"><span class="small muted">Andaazan <b>${rs(x.estTotal)}</b> · ${x.pastOrders} pichle orders</span>
+          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-reorder="${i}">${x.contactedRecently ? 'Dobara bhejein' : 'Message dekhein'}</button></div>
+      </div>`).join('') : '<div class="empty card">Abhi kisi dukaan ka reorder due nahi.</div>'}
+
+    <h2>Baqaya wasooli (${g.udhaar.length})</h2>
+    ${g.udhaar.length ? g.udhaar.map((x, i) => `
+      <div class="card">
+        <div class="spread"><div><a href="#/retailer/${encodeURIComponent(x.phone)}"><b>${esc(x.shopName)}</b></a><div class="small muted">${esc(x.route)} · ${x.daysSincePayment != null ? `aakhri payment ${x.daysSincePayment} din pehle` : 'koi payment record nahi'}</div></div>
+          <div class="total" style="font-size:18px">${rs(x.balance)}</div></div>
+        <div class="row" style="margin-top:10px;justify-content:flex-end">
+          <button class="btn small" data-pay="${i}">Payment record</button>
+          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-udhaar="${i}">${x.contactedRecently ? 'Dobara yaad dilayein' : 'Yaad dilayein'}</button>
+        </div>
+      </div>`).join('') : '<div class="empty card">Koi purana baqaya nahi.</div>'}
+
+    ${g.sent.length ? `<h2>Bheje gaye</h2><div class="card"><ul class="timeline">${g.sent.map(n => `<li><b>${esc(n.shopName)}</b> · ${n.type === 'reorder' ? 'reorder' : 'baqaya'} · ${ago(n.at)}${n.simulated ? ' · simulated' : ''} · by ${esc(n.approvedBy)}</li>`).join('')}</ul></div>` : ''}
+    <p class="small muted">Reorder timing comes from each shop's past orders (synthetic 5-week history). A shop is not suggested again for 3 days after a message.</p>`;
+  $$('[data-reorder]').forEach(b => b.addEventListener('click', async () => { if (await editAndSend('reorder', g.reorders[b.dataset.reorder])) renderGrowth(); }));
+  $$('[data-udhaar]').forEach(b => b.addEventListener('click', async () => { if (await editAndSend('udhaar', g.udhaar[b.dataset.udhaar])) renderGrowth(); }));
+  $$('[data-pay]').forEach(b => b.addEventListener('click', async () => { const x = g.udhaar[b.dataset.pay]; if (await paymentDialog(x.phone, x.shopName, x.balance)) renderGrowth(); }));
+}
+
 // ---------------- boot ----------------
 (async () => {
   try { await loadRefs(); } catch (e) { app.innerHTML = `<div class="banner err">Server not reachable: ${esc(e.message)}</div>`; return; }
   updateBadge(); setInterval(updateBadge, 5000);
+  updateGrowthBadge(); setInterval(updateGrowthBadge, 30000);
   route();
 })();

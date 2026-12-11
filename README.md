@@ -2,7 +2,7 @@
 
 **Kiryana shops send Urdu/Punjabi WhatsApp voice notes to their wholesaler. Awaaz Order turns each one into a priced, stock-checked order that the owner approves in one tap. Only after that approval does the confirmation go back on WhatsApp.**
 
-AWSome Build Hackathon 1.0 (GIKI), theme *Karobar, Redefined*. Tracks: **01 Orders & Operations** and **02 Customers**.
+AWSome Build Hackathon 1.0 (GIKI), theme *Karobar, Redefined*. Tracks: **01 Orders & Operations**, **02 Customers** and **03 Growth**.
 
 > **SYNTHETIC DATA.** Every shop, phone number, price, stock level and voice note in this repo and demo is made up. Brand names are used only as catalog item names. No real person's data is used.
 >
@@ -28,6 +28,18 @@ Funded B2B apps (Bazaar, Retailo, Dastgyr, Tajir) tried to replace the wholesale
 | 6. Human approval | The owner sees the exact WhatsApp message and recipient, then approves. Stock is reserved and the confirmation is sent. Every step goes into the audit log | DynamoDB |
 | 7. Learns | When the owner corrects a line ("tapal danedar" → 950 g), that nickname is saved and the next order matches it automatically | DynamoDB |
 | 8. Pack & deliver | Pick list per route plus a printable challan per shop. Marking an order Delivered adds it to the shop's udhaar balance | — |
+
+### Reminders: reorders and udhaar (Growth track)
+
+| Feature | What it does |
+|---|---|
+| **Reorder nudges** | Learns each shop's own rhythm from past orders (for example "orders every ~5 days; last order 8 days ago") and its usual items, then drafts a Roman Urdu "pichli dafa jaisa order bhej dein?" message with an estimated value. The *Reminders* tab lists overdue shops and the total value waiting to be ordered. |
+| **Udhaar reminders** | Shops with a balance of Rs 5,000+ and no payment for 7+ days get a polite drafted reminder covering cash, JazzCash, Easypaisa or bank. |
+| **Payments** | Record cash, JazzCash, Easypaisa or bank payments against a shop. The balance and last-payment date update, and the payment history shows on the shop page. |
+| **Owner approval** | Every reminder opens in an editable dialog and is sent only when the owner taps Approve. A shop isn't suggested again for 3 days after a message. |
+| **Retailer replies** | A WhatsApp reply such as "cancel", "nahi chahiye" or "ruk jao" flags the shop's latest open order with a red banner. It never cancels automatically; the owner decides. |
+
+`data/seed.json` plus a deterministic generator (`generateHistory` in `src/store.js`) give each synthetic shop about 5 weeks of delivered orders, so the reorder rhythm is visible in the demo. History orders are kept out of the Inbox.
 
 When Bedrock is off or fails, a **rule-based Urdu/Hindi/Punjabi parser** (`src/parser.js`) takes over. It handles Devanagari, Urdu script and Roman Urdu, fuzzy brand spelling, units and number words, so the demo never dead-ends.
 
@@ -124,6 +136,7 @@ Retailer (WhatsApp) → Twilio sandbox → POST /webhooks/whatsapp (Express on E
 1. **Problem (30 s):** 40 voice notes a night, orders copied by hand, disputes.
 2. **Live (75 s):** send a voice note from a phone (or use *Naya order*). It lands in the Inbox. Open it: audio, transcript, 3 green lines and 1 yellow. Fix the yellow line; the toast shows "Naye naam yaad: tapal danedar". Approve: the dialog shows the exact message, then the phone receives it.
 3. **Learning (15 s):** send the same product again and it comes back green from memory.
+3b. **Growth (20 s):** open *Reminders*: "5 shops due, Rs 3.2 lakh waiting". Approve one reorder nudge and one udhaar reminder.
 4. **Unscripted (30 s):** a judge records their own order.
 5. **Why us (30 s):** the funded marketplaces tried to replace the wholesaler; we equip him. Show the AWS chips, *Today* metrics (minutes to approve, lines approved without edits, nicknames learned) and the pick list.
 
@@ -132,12 +145,13 @@ Retailer (WhatsApp) → Twilio sandbox → POST /webhooks/whatsapp (Express on E
 ```
 server.js            API, Twilio webhook, static files
 src/orders.js        lifecycle, pricing/stock, approval gate, alias learning, stats, pick list
+src/nudges.js        reorder rhythm, udhaar reminders, payments (owner-approved sends)
 src/parser.js        Urdu/Hindi/Punjabi rule parser, Devanagari→Roman, units, numbers, fuzzy matching
 src/ai.js            Bedrock Converse extraction
 src/transcribe.js    S3 audio + Transcribe jobs
 src/twilio.js        WhatsApp send, media download, signature check
 src/store.js         local JSON or DynamoDB single-table store
-public/              mobile-first dashboard (Inbox, Review, Naya order, Pick list, Catalog, Today)
+public/              mobile-first dashboard (Inbox, Review, Naya order, Pick list, Reminders, Catalog, Today)
 data/seed.json       SYNTHETIC catalog (40 products), nicknames, 12 retailers
 scripts/setup-aws.js one-time AWS setup
 scripts/smoke-test.js parser tests
