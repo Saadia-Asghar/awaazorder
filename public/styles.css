@@ -476,3 +476,15 @@ tr[hidden], .pcard[hidden] { display: none; }
 .demo-line b small { font-weight: 400; color: var(--ink-3); margin-inline-start: 4px; }
 .hero-sub { max-width: 32ch; }
 .foot-note { display: flex; gap: 8px 20px; flex-wrap: wrap; justify-content: center; margin: 20px 0 32px; font-size: 14px; color: var(--ink-3); }
+
+/* first-time setup choice */
+.start-wrap { max-width: 760px; margin: 12px auto 32px; }
+.start-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 16px; }
+.start-card { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.start-card h2 { margin: 0; }
+.start-card .btn { margin-top: auto; }
+.start-ico { font-size: 30px; color: var(--coral-ink); }
+.start-list { margin: 0; padding-inline-start: 18px; }
+label.check { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 8px; }
+label.check input { width: auto; min-height: 0; margin-top: 4px; }
+body.setup .tabbar { display: none; }

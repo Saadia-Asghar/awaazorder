@@ -58,7 +58,11 @@ app.get('/api/config', wrap(async (req, res) => {
 app.post('/api/auth/signup', wrap(async (req, res) => res.json(await signup(req.body || {}))));
 app.post('/api/auth/signin', wrap(async (req, res) => res.json(await signin(req.body || {}, req.ip))));
 app.post('/api/auth/demo', wrap(async (req, res) => res.json(await demoSession())));
-app.get('/api/me', wrap(async (req, res) => res.json({ name: req.session.n, login: req.session.a, business: await businessName(), demo: req.session.t === DEMO_TENANT })));
+app.get('/api/me', wrap(async (req, res) => {
+  const demo = req.session.t === DEMO_TENANT;
+  const prof = demo ? null : await store.get('profile', 'business');
+  res.json({ name: req.session.n, login: req.session.a, business: await businessName(), demo, setup: demo ? 'demo' : (prof?.setupDone || null), needsSetup: !demo && !prof?.setupDone });
+}));
 
 app.get('/api/products', wrap(async (req, res) => res.json((await store.all('products')).sort((a, b) => a.name.localeCompare(b.name)))));
 const UNITS = ['pack', 'bottle', 'tin', 'bag', 'pouch', 'bar', 'box', 'kg', 'litre', 'pc'];
@@ -196,12 +200,33 @@ app.get('/api/payments', wrap(async (req, res) => res.json((await store.all('pay
 app.get('/api/stats', wrap(async (req, res) => res.json(await stats())));
 app.get('/api/picklist', wrap(async (req, res) => res.json(await pickList(req.query.route))));
 app.get('/api/audit', wrap(async (req, res) => res.json((await store.all('audit')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200))));
+// A new account chooses how to start: 'sample' (its own copy of the synthetic demo data to try things)
+// or 'fresh' (no orders, no sample shops; optionally keeps the 40 sample products as a starting catalog).
+async function setupShop(session, mode, keepCatalog = true) {
+  const old = await store.get('profile', 'business');
+  await store.reset({ history: mode === 'sample' });
+  if (mode === 'sample') await seedDemoInbox();
+  else {
+    for (const r of await store.all('retailers')) await store.del('retailers', r.phone);
+    if (!keepCatalog) {
+      for (const p of await store.all('products')) await store.del('products', p.id);
+      for (const a of await store.all('aliases')) await store.del('aliases', a.text);
+    }
+  }
+  await store.put('profile', { id: 'business', name: old?.name || session.b, owner: old?.owner || session.n, createdAt: old?.createdAt || new Date().toISOString(), setupDone: mode, keepCatalog, setupAt: new Date().toISOString() });
+}
+app.post('/api/setup', wrap(async (req, res) => {
+  if (req.session.t === DEMO_TENANT) return res.status(400).json({ error: 'The shared demo shop is already set up' });
+  const mode = req.body?.mode === 'sample' ? 'sample' : req.body?.mode === 'fresh' ? 'fresh' : null;
+  if (!mode) return res.status(400).json({ error: 'mode must be sample or fresh' });
+  await setupShop(req.session, mode, req.body.keepCatalog !== false);
+  res.json({ ok: true, mode });
+}));
 app.post('/api/reset', wrap(async (req, res) => {
   if (!config.allowReset) return res.status(403).json({ error: 'Reset disabled' });
-  const demo = req.session.t === DEMO_TENANT;
-  await store.reset({ history: demo });
-  if (demo) await seedDemoInbox();
-  if (!demo) await store.put('profile', { id: 'business', name: req.session.b, owner: req.session.n, createdAt: new Date().toISOString() });
+  if (req.session.t === DEMO_TENANT) { await store.reset({ history: true }); await seedDemoInbox(); return res.json({ ok: true }); }
+  const prof = await store.get('profile', 'business');
+  await setupShop(req.session, prof?.setupDone === 'sample' ? 'sample' : 'fresh', prof?.keepCatalog !== false);
   res.json({ ok: true });
 }));
 
