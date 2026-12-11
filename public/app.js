@@ -1,89 +1,130 @@
-// Awaaz Order — owner dashboard (no build step, plain ES modules)
+// Awaaz Order — dashboard (no build step, plain ES modules). Urdu (RTL) and English.
+import { UR, STATE_KEYS } from './i18n.js';
+
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rs = n => 'Rs ' + Math.round(Number(n) || 0).toLocaleString('en-US');
-const STATE_LABEL = {
-  received: 'Mil gaya', transcribing: 'Sun raha hai…', parsed: 'Ready to approve', needs_review: 'Check karein',
-  approved: 'Approved', confirmed: 'Confirmed', packed: 'Packed', delivered: 'Delivered', cancelled: 'Cancelled', failed: 'Failed', retailer_reply: 'Retailer ka jawab'
+
+// ---------------- language ----------------
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return store._m?.[k] ?? null; } },
+  set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { (store._m ||= {})[k] = v; } }
 };
-const UNITS = [['carton', 'peti / carton'], ['darjan', 'darjan (12)'], ['dabba', 'dabba'], ['piece', 'adad / packet'], ['kg', 'kg'], ['litre', 'litre']];
+let lang = store.get('awaazLang') || '';
+const t = (key, vars) => {
+  let s = lang === 'ur' ? (UR[key] ?? key) : key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  return s;
+};
+function applyLang() {
+  document.documentElement.lang = lang === 'ur' ? 'ur' : 'en';
+  document.documentElement.dir = lang === 'ur' ? 'rtl' : 'ltr';
+  document.body.classList.toggle('ur', lang === 'ur');
+  $$('[data-t]').forEach(el => (el.textContent = t(el.dataset.t)));
+  $('#langBtn').textContent = lang === 'ur' ? 'English' : 'اردو';
+}
+function setLang(l) { lang = l; store.set('awaazLang', l); applyLang(); }
+
+const UNITS = () => [['carton', lang === 'ur' ? 'پیٹی / کارٹن' : 'peti / carton'], ['darjan', lang === 'ur' ? 'درجن (۱۲)' : 'darjan (12)'], ['dabba', lang === 'ur' ? 'ڈبہ' : 'dabba'], ['piece', lang === 'ur' ? 'عدد / پیکٹ' : 'piece / packet'], ['kg', 'kg'], ['litre', lang === 'ur' ? 'لیٹر' : 'litre']];
 const WAITING = ['received', 'transcribing', 'parsed', 'needs_review'];
 const SAMPLES = [
   'Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy, aur Dalda paanch kilo bhej do',
   'Assalam o alaikum bhai, 2 carton Olpers, 5 packet Shan biryani masala aur 10 kilo cheeni kal subah bhej dena',
+  'حاجی صاحب، دو پیٹی ٹپال دانے دار، ایک کارٹن سرف بڑا، تین درجن لائف بوائے',
   'tapal chota 3 darjan, sufi tail 5 litre do botal, rio biscuit 2 peti',
-  'हाजी साहब दो पेटी टपाल दानेदार और तीन दर्जन लाइफबॉय और एक कार्टन सर्फ एक्सेल',
   'tang 2 dabbe rooh afza 6 botal knorr noodles 1 peti aur pepsi dedh darjan'
 ];
+const LOGO = (size = 40) => `<svg class="logo-svg" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12824f"/><stop offset="1" stop-color="#0b5d3b"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#lg${size})"/><path d="M15 16h34a7 7 0 0 1 7 7v15a7 7 0 0 1-7 7H31l-10 8v-8h-6a7 7 0 0 1-7-7V23a7 7 0 0 1 7-7z" fill="#fff"/><g stroke="#0b5d3b" stroke-width="3.6" stroke-linecap="round"><path d="M21 28.5v5M27.5 24.5v13M34 26.5v9M40.5 22.5v17"/></g><circle cx="50" cy="16" r="9.5" fill="#f5b800" stroke="#fff" stroke-width="2.5"/><path d="M45.8 16.2l2.9 2.9 5.2-5.6" stroke="#0b5d3b" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-let cfg = {}, products = [], retailers = [], productById = {};
-let pollTimer = null, currentView = null, loggedIn = false;
+let cfg = {}, products = [], retailers = [], productById = {}, me = null;
+let pollTimer = null, currentView = null, loggedIn = false, badgeTimers = [];
 
-const getPin = () => { try { return localStorage.getItem('awaazPin') || ''; } catch { return api._pin || ''; } };
-const setPin = v => { api._pin = v; try { localStorage.setItem('awaazPin', v); } catch {} };
-async function api(path, opts = {}, retried = false) {
-  const init = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(getPin() ? { 'X-Owner-Pin': getPin() } : {}), ...(opts.headers || {}) } };
+// ---------------- session & API ----------------
+const getToken = () => store.get('awaazToken') || '';
+const setToken = v => store.set('awaazToken', v || null);
+async function api(path, opts = {}) {
+  const init = { ...opts, headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(getToken() ? { Authorization: 'Bearer ' + getToken() } : {}), ...(opts.headers || {}) } };
   if (init.body && typeof init.body === 'object' && !(init.body instanceof FormData)) init.body = JSON.stringify(init.body);
   const res = await fetch(path, init);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data.pinRequired) {
-    setPin(''); loggedIn = false;
-    if (!['home', 'login'].includes(currentView)) location.hash = '#/login';
-    throw new Error('Please log in');
+  if (res.status === 401 && data.authRequired) {
+    endSession();
+    if (!['home', 'auth'].includes(currentView)) location.hash = '#/auth/signin';
+    throw new Error(t('Please sign in'));
   }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
 function toast(msg, ms = 2600) {
-  const t = $('#toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
+  const el = $('#toast'); el.textContent = msg; el.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (el.hidden = true), ms);
 }
 function confirmDialog(title, bodyHtml, okText = 'OK') {
   const d = $('#confirmDialog');
-  $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = bodyHtml; $('#dlgOk').textContent = okText;
+  $('#dlgTitle').textContent = title; $('#dlgBody').innerHTML = bodyHtml; $('#dlgOk').textContent = okText; $('#dlgCancel').textContent = t('Cancel');
   d.showModal();
   return new Promise(r => d.addEventListener('close', () => r(d.returnValue === 'ok'), { once: true }));
 }
 function ago(iso) {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-  if (s < 60) return 'abhi';
-  if (s < 3600) return `${Math.floor(s / 60)} min pehle`;
-  if (s < 86400) return `${Math.floor(s / 3600)} ghante pehle`;
+  if (s < 60) return t('just now');
+  if (s < 3600) return `${Math.floor(s / 60)} ${t('min ago')}`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ${t('hours ago')}`;
   return new Date(iso).toLocaleDateString();
 }
-const stateChip = st => `<span class="state ${st}">${esc(STATE_LABEL[st] || st)}</span>`;
+const stateLabel = st => t(STATE_KEYS[st] || st);
+const stateChip = st => `<span class="state ${st}">${esc(stateLabel(st))}</span>`;
 const srcIcon = src => src === 'whatsapp'
   ? '<span class="src" title="WhatsApp"><svg viewBox="0 0 24 24" fill="#25d366"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>WhatsApp</span>'
-  : src === 'web-audio' ? '<span class="src">🎙 Web voice</span>' : '<span class="src">⌨ Typed</span>';
+  : src === 'web-audio' ? `<span class="src">🎙 ${t('Web voice')}</span>` : `<span class="src">⌨ ${t('Typed')}</span>`;
 
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 async function loadRefs() {
-  [cfg, products, retailers] = await Promise.all([api('/api/config'), api('/api/products'), api('/api/retailers')]);
+  [products, retailers, me] = await Promise.all([api('/api/products'), api('/api/retailers'), api('/api/me')]);
   productById = Object.fromEntries(products.map(p => [p.id, p]));
-  $('#bizName').textContent = cfg.business?.name || '';
+  $('#bizName').textContent = me.business + (me.demo ? ` · ${t('Demo shop')}` : '');
   const m = (on, label, title) => `<span class="mode ${on ? 'on' : ''}" title="${esc(title)}">${on ? '●' : '○'} ${label}</span>`;
-  $('#modes').innerHTML = (cfg.transcribe ? m(true, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) : m(Boolean(SR), 'Browser STT', 'Speech-to-text in Chrome (ur-PK / hi-IN)'))
+  $('#modes').innerHTML = (cfg.transcribe ? m(true, 'Transcribe', `Amazon Transcribe (${cfg.transcribeLanguage})`) : m(Boolean(SR), 'Speech', 'Speech-to-text in Chrome (ur-PK / hi-IN)'))
     + m(cfg.s3, 'S3', 'Voice notes stored in Amazon S3') + (cfg.runtime === 'lambda' ? m(true, 'Lambda', 'Running on AWS Lambda') : '') + m(cfg.bedrock, 'Bedrock', cfg.bedrockModel || 'Bedrock off: rule parser')
     + m(cfg.store === 'dynamo', 'DynamoDB', `store: ${cfg.store}`) + m(cfg.twilio, 'WhatsApp', cfg.twilio ? 'Twilio sandbox connected' : 'Twilio off: messages simulated');
+  $('#demoBar').hidden = !me.demo;
 }
 async function refreshProducts() { products = await api('/api/products'); productById = Object.fromEntries(products.map(p => [p.id, p])); }
+
+async function enterApp() {
+  await loadRefs();
+  loggedIn = true;
+  badgeTimers.forEach(clearInterval);
+  updateBadge(); updateGrowthBadge();
+  badgeTimers = [setInterval(updateBadge, 5000), setInterval(updateGrowthBadge, 30000)];
+}
+function endSession() {
+  setToken(''); loggedIn = false; me = null; badgeTimers.forEach(clearInterval); badgeTimers = [];
+  $('#demoBar').hidden = true;
+}
+function logout() { endSession(); location.hash = '#/home'; }
+async function startDemo() {
+  const s = await api('/api/auth/demo', { method: 'POST' });
+  setToken(s.token); await enterApp(); location.hash = '#/inbox';
+}
 
 // ---------------- router ----------------
 function setTab(tab) { $$('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab)); }
 async function route() {
   clearInterval(pollTimer); pollTimer = null;
-  const needLogin = cfg.pinRequired && !getPin();
-  const [, view, arg] = (location.hash || (needLogin ? '#/home' : '#/inbox')).split('/');
+  const signedIn = Boolean(getToken());
+  const [, view, arg] = (location.hash || (signedIn ? '#/inbox' : '#/home')).split('/');
   currentView = view;
   window.scrollTo(0, 0);
-  const isPublic = view === 'home' || view === 'login';
+  const isPublic = view === 'home' || view === 'auth';
   document.body.classList.toggle('public', isPublic);
-  if (!isPublic && needLogin) { location.hash = '#/login'; return; }
-  if (!isPublic && !loggedIn) await enterApp();
+  if (!isPublic && !signedIn) { location.hash = '#/auth/signin'; return; }
   try {
-    if (view === 'home') { await renderHome(); }
-    else if (view === 'login') { await renderLogin(); }
+    if (!isPublic && !loggedIn) await enterApp();
+    if (view === 'home') await renderHome();
+    else if (view === 'auth') await renderAuth(arg === 'signup' ? 'signup' : 'signin');
     else if (view === 'order') { setTab('inbox'); await renderOrder(decodeURIComponent(arg)); }
     else if (view === 'new') { setTab('new'); await renderNew(); }
     else if (view === 'picklist') { setTab('picklist'); await renderPicklist(arg ? decodeURIComponent(arg) : ''); }
@@ -93,17 +134,137 @@ async function route() {
     else if (view === 'growth') { setTab('growth'); await renderGrowth(); }
     else { setTab('inbox'); await renderInbox(arg || 'waiting'); }
   } catch (e) {
+    if (!isPublic && !getToken()) return;
     app.innerHTML = `<div class="banner err">${esc(e.message)}</div>`;
   }
 }
 window.addEventListener('hashchange', route);
 
 async function updateBadge() {
-  try {
-    const s = await api('/api/stats');
-    const b = $('#waitBadge'); b.hidden = !s.waiting; b.textContent = s.waiting;
-    return s;
-  } catch { return null; }
+  try { const s = await api('/api/stats'); const b = $('#waitBadge'); b.hidden = !s.waiting; b.textContent = s.waiting; return s; } catch { return null; }
+}
+
+// ---------------- splash & language ----------------
+function showSplash() {
+  return new Promise(resolve => {
+    const sp = $('#splash');
+    sp.innerHTML = `<div class="splash-logo">${LOGO(96)}<div class="splash-name">Awaaz Order</div><div class="splash-ur">آواز آرڈر</div></div>`;
+    sp.hidden = false;
+    setTimeout(() => {
+      if (lang) { sp.classList.add('fade'); setTimeout(() => { sp.hidden = true; sp.classList.remove('fade'); resolve(); }, 350); return; }
+      sp.innerHTML = `<div class="lang-pick">${LOGO(72)}
+        <h1>Choose your language</h1><h1 class="urh">اپنی زبان منتخب کریں</h1>
+        <div class="lang-btns">
+          <button class="lang-btn" data-lang="ur"><span class="big urh">اردو</span><span>Urdu</span></button>
+          <button class="lang-btn" data-lang="en"><span class="big">English</span><span class="urh">انگریزی</span></button>
+        </div>
+        <p class="small">You can change it any time from the top bar. · <span class="urh">زبان بعد میں اوپر سے بدل سکتے ہیں۔</span></p></div>`;
+      $$('[data-lang]', sp).forEach(b => b.addEventListener('click', () => {
+        setLang(b.dataset.lang);
+        sp.classList.add('fade'); setTimeout(() => { sp.hidden = true; sp.classList.remove('fade'); resolve(); }, 300);
+      }));
+    }, 1300);
+  });
+}
+
+// ---------------- public: home ----------------
+async function renderHome() {
+  const live = cfg.runtime === 'lambda';
+  const signedIn = Boolean(getToken());
+  app.innerHTML = `
+  <section class="hero">
+    <div class="hero-text">
+      <span class="pill">AWSome Build Hackathon 1.0 · Karobar, Redefined</span>
+      <h1 class="hero-title">${t('Customers keep sending voice notes.')}<br><span>${t('The order builds itself.')}</span></h1>
+      <p class="hero-sub">${t('Awaaz Order turns the Urdu and Punjabi WhatsApp voice notes that kiryana shops send their wholesaler into checked, priced orders. The owner approves each one with a single tap.')}</p>
+      <div class="row">
+        ${signedIn ? `<a class="btn primary" href="#/inbox">${t('Inbox')} →</a>` : `<button class="btn primary" id="demoBtn">${t('Try the demo (no sign-up)')}</button>
+        <a class="btn" href="#/auth/signin">${t('Sign in / Sign up')}</a>`}
+      </div>
+      <p class="small muted" style="margin-top:12px">${t('For small wholesalers serving 50–300 kiryana shops. Retailers install nothing.')}</p>
+    </div>
+    <div class="hero-demo" aria-hidden="true">
+      <div class="wa"><div class="wa-head">Shabbir General Store · voice note 0:24</div>
+        <div class="wa-bubble in" dir="ltr">🎙 “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
+      <div class="demo-arrow">↓ Awaaz Order</div>
+      <div class="card" style="margin:0" dir="ltr">
+        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti · 24 pack</b></div>
+        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti · 12 pack</b></div>
+        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan · 36 pc</b></div>
+        <div class="spread" style="margin-top:10px"><span class="muted small">Total</span><b>Rs 52,380</b></div>
+        <div class="btn primary block" style="margin-top:10px;pointer-events:none">Approve &amp; send ✓</div>
+      </div>
+    </div>
+  </section>
+  <section id="how">
+    <h2 class="sec-title">${t('How it works')}</h2>
+    <div class="steps">
+      <div class="step"><b>1</b><h3>${t('A voice note arrives')}</h3><p>${t('The shop sends its usual WhatsApp voice note, with no app to install. The audio is kept on Amazon S3 as proof.')}</p></div>
+      <div class="step"><b>2</b><h3>${t('The order is built')}</h3><p>${t('Speech becomes text and Amazon Bedrock matches it to your own catalog. Peti, darjan, dabba and “paanch kilo” are converted, priced and checked against stock.')}</p></div>
+      <div class="step"><b>3</b><h3>${t('You approve')}</h3><p>${t('Green lines are certain, yellow ones need a check. You see the exact message before it is sent; nothing goes out without your tap.')}</p></div>
+    </div>
+  </section>
+  <section>
+    <h2 class="sec-title">${t('What you get')}</h2>
+    <div class="features">
+      <div class="feature"><span>🎙</span><h3>${t('Voice note → order')}</h3><p>${t('Urdu, Punjabi, Roman Urdu and bazaar words like “Surf bara” and “laal wali chai”.')}</p></div>
+      <div class="feature"><span>🧠</span><h3>${t('Remembers')}</h3><p>${t('Every correction teaches it the shop’s own words for products.')}</p></div>
+      <div class="feature"><span>✅</span><h3>${t('Owner approval')}</h3><p>${t('No message, reminder or stock change happens without your OK, and every step is logged.')}</p></div>
+      <div class="feature"><span>🔁</span><h3>${t('Reorder reminders')}</h3><p>${t('Learns each shop’s rhythm: “every 8 days, last order 11 days ago”.')}</p></div>
+      <div class="feature"><span>💰</span><h3>${t('Udhaar collection')}</h3><p>${t('Balances, polite reminders and payments by cash, JazzCash or Easypaisa.')}</p></div>
+      <div class="feature"><span>📦</span><h3>${t('Pick list & challan')}</h3><p>${t('One pick list per route for the godown and a printable challan per shop.')}</p></div>
+    </div>
+  </section>
+  <section class="aws-strip" dir="ltr">
+    <b>${t(live ? 'Live on AWS' : 'Built on AWS')}</b>
+    <span>AWS Lambda</span><span>Amazon Bedrock</span><span>DynamoDB</span><span>Amazon S3</span><span>CloudFormation</span><span>IAM</span>
+  </section>
+  <p class="small muted" style="text-align:center;margin:18px 0 8px">${t('All shops, prices and orders in the demo are SYNTHETIC.')} · <a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>
+  ${signedIn ? '' : `<div class="row" style="justify-content:center;margin-bottom:28px"><button class="btn primary" id="demoBtn2">${t('Try demo')}</button><a class="btn" href="#/auth/signup">${t('Sign up')}</a></div>`}`;
+  for (const id of ['#demoBtn', '#demoBtn2']) $(id)?.addEventListener('click', async e => { e.target.disabled = true; try { await startDemo(); } catch (err) { toast(err.message); e.target.disabled = false; } });
+}
+
+// ---------------- public: sign in / sign up ----------------
+async function renderAuth(mode) {
+  if (getToken()) { location.hash = '#/inbox'; return; }
+  const up = mode === 'signup';
+  app.innerHTML = `
+  <div class="login-wrap">
+    <div class="card login-card">
+      <div style="text-align:center">${LOGO(56)}</div>
+      <h1 style="text-align:center;margin:8px 0 2px">${t(up ? 'Create your shop' : 'Welcome back')}</h1>
+      <div class="tabs2 auth-tabs">
+        <a class="chip ${up ? '' : 'active'}" href="#/auth/signin">${t('Sign in')}</a>
+        <a class="chip ${up ? 'active' : ''}" href="#/auth/signup">${t('Sign up')}</a>
+      </div>
+      <form id="authForm" autocomplete="on">
+        ${up ? `<label class="field" for="fName">${t('Your name')}</label><input type="text" id="fName" name="name" autocomplete="name" required minlength="2">
+        <label class="field" for="fBiz">${t('Business name')}</label><input type="text" id="fBiz" name="organization" autocomplete="organization" required minlength="2" placeholder="e.g. Haji Aslam Traders">` : ''}
+        <label class="field" for="fLogin">${t('Email or mobile number')}</label>
+        <input type="text" id="fLogin" name="username" autocomplete="username" required dir="ltr" placeholder="03xx xxxxxxx / name@email.com">
+        <label class="field" for="fPass">${t('Password')}</label>
+        <input type="password" id="fPass" name="password" autocomplete="${up ? 'new-password' : 'current-password'}" required minlength="6" dir="ltr" placeholder="${t('At least 6 characters')}">
+        <p class="small" id="authErr" style="color:var(--red);min-height:18px;margin:8px 0 0"></p>
+        <button class="btn primary block" id="authBtn" type="submit">${t(up ? 'Create account' : 'Sign in')}</button>
+        ${up ? `<p class="small muted" style="margin:10px 0 0">${t('Your new shop starts with a sample catalog and sample shops you can edit.')}</p>` : ''}
+      </form>
+      <div class="divider"><span>${t('or')}</span></div>
+      <button class="btn block" id="authDemo">${t('Try demo')}</button>
+      <p class="small muted" style="text-align:center;margin:8px 0 0">${t('Just looking? Open the demo shop, which is full of sample data.')}</p>
+      <p class="small" style="text-align:center;margin:14px 0 0"><a href="#/home">${t('← Home')}</a></p>
+    </div>
+  </div>`;
+  ($('#fName') || $('#fLogin')).focus();
+  $('#authDemo').addEventListener('click', async e => { e.target.disabled = true; try { await startDemo(); } catch (err) { $('#authErr').textContent = err.message; e.target.disabled = false; } });
+  $('#authForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('#authBtn').disabled = true; $('#authErr').textContent = '';
+    const body = up ? { name: $('#fName').value, business: $('#fBiz').value, login: $('#fLogin').value, password: $('#fPass').value } : { login: $('#fLogin').value, password: $('#fPass').value };
+    try {
+      const s = await api(`/api/auth/${up ? 'signup' : 'signin'}`, { method: 'POST', body });
+      setToken(s.token); await enterApp(); location.hash = '#/inbox';
+    } catch (err) { $('#authErr').textContent = err.message; $('#authBtn').disabled = false; }
+  });
 }
 
 // ---------------- inbox ----------------
@@ -111,35 +272,31 @@ async function renderInbox(filter) {
   const draw = async () => {
     const orders = await api('/api/orders');
     updateBadge();
-    const sets = {
-      waiting: orders.filter(o => WAITING.includes(o.state)),
-      approved: orders.filter(o => ['approved', 'confirmed', 'packed'].includes(o.state)),
-      all: orders
-    };
+    const sets = { waiting: orders.filter(o => WAITING.includes(o.state)), approved: orders.filter(o => ['approved', 'confirmed', 'packed'].includes(o.state)), all: orders };
     const list = sets[filter] || sets.waiting;
-    const unsureFirst = filter === 'waiting' ? [...list].sort((a, b) => (b.state === 'needs_review') - (a.state === 'needs_review') || a.createdAt.localeCompare(b.createdAt)) : list;
+    const sorted = filter === 'waiting' ? [...list].sort((a, b) => (b.state === 'needs_review') - (a.state === 'needs_review') || a.createdAt.localeCompare(b.createdAt)) : list;
     const next = sets.waiting.find(o => o.state !== 'transcribing' && o.state !== 'received');
     app.innerHTML = `
-      <div class="spread"><div><h1>Inbox</h1><p class="sub">Har voice note yahan order ban kar aata hai. Approve ke baghair customer ko kuch nahi jata.</p></div>
-      ${next ? `<a class="btn primary small" href="#/order/${esc(next.id)}">Agla order →</a>` : ''}</div>
+      <div class="spread"><div><h1>${t('Inbox')}</h1><p class="sub">${t('Every voice note arrives here as an order. Nothing reaches a customer without your approval.')}</p></div>
+      ${next ? `<a class="btn primary small" href="#/order/${esc(next.id)}">${t('Next order →')}</a>` : ''}</div>
       <div class="chips">
-        ${[['waiting', `Waiting (${sets.waiting.length})`], ['approved', `Approved (${sets.approved.length})`], ['all', `All (${orders.length})`]]
+        ${[['waiting', `${t('Waiting')} (${sets.waiting.length})`], ['approved', `${t('Approved')} (${sets.approved.length})`], ['all', `${t('All')} (${orders.length})`]]
           .map(([k, l]) => `<a class="chip ${k === filter ? 'active' : ''}" href="#/inbox/${k}">${l}</a>`).join('')}
       </div>
-      ${unsureFirst.length ? unsureFirst.map(o => `
+      ${sorted.length ? sorted.map(o => `
         <a class="card order-card ${o.state}" href="#/order/${esc(o.id)}">
           <div class="spread"><h3>${esc(o.shopName)}</h3>${stateChip(o.state)}</div>
           <div class="meta">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)}${o.route ? ' · ' + esc(o.route) : ''}</div>
           ${o.preview ? `<div class="preview">“${esc(o.preview)}…”</div>` : ''}
-          <div class="counts"><span>${o.items} items</span>${o.unsure ? `<span class="warn">${o.unsure} check karein</span>` : ''}${o.total ? `<span>${rs(o.total)}</span>` : ''}${o.error ? '<span class="warn">⚠ needs typing</span>' : ''}${o.retailerReply ? '<span class="warn">💬 retailer replied</span>' : ''}</div>
-        </a>`).join('') : `<div class="empty card"><p><b>Koi order baqi nahi.</b></p><p class="small">Send a WhatsApp voice note to the sandbox number, or use <a href="#/new">Naya order</a> to simulate a retailer.</p></div>`}`;
+          <div class="counts"><span>${o.items} ${t('items')}</span>${o.unsure ? `<span class="warn">${o.unsure} ${t('to check')}</span>` : ''}${o.total ? `<span>${rs(o.total)}</span>` : ''}${o.error ? `<span class="warn">⚠ ${t('needs typing')}</span>` : ''}${o.retailerReply ? `<span class="warn">💬 ${t('retailer replied')}</span>` : ''}</div>
+        </a>`).join('') : `<div class="empty card"><p><b>${t('No orders waiting.')}</b></p><p class="small">${t('Send a WhatsApp voice note to the sandbox number, or use New order to act as a retailer.')}</p><a class="btn primary small" href="#/new">${t('New order')}</a></div>`}`;
   };
   await draw();
-  pollTimer = setInterval(() => currentView !== 'order' && draw().catch(() => {}), 3000);
+  pollTimer = setInterval(() => currentView === 'inbox' && draw().catch(() => {}), 3000);
 }
 
 // ---------------- order review ----------------
-let rv = null; // { order, lines, preview, retailer }
+let rv = null;
 async function renderOrder(id) {
   const data = await api(`/api/orders/${encodeURIComponent(id)}`);
   rv = { order: data.order, retailer: data.retailer, audit: data.audit, lines: structuredClone(data.order.lines), preview: null, highlight: null };
@@ -151,134 +308,120 @@ async function renderOrder(id) {
     }, 2000);
   }
 }
-
 function transcriptHtml() {
   const text = rv.order.roman || rv.order.transcript || rv.order.text || '';
   if (!rv.highlight) return esc(text);
   const hw = new Set(rv.highlight.toLowerCase().split(/\s+/));
-  return text.split(/(\s+)/).map(t => hw.has(t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')) ? `<mark>${esc(t)}</mark>` : esc(t)).join('');
+  return text.split(/(\s+)/).map(w => hw.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')) ? `<mark>${esc(w)}</mark>` : esc(w)).join('');
 }
-
 function drawOrder() {
   const o = rv.order, r = rv.retailer || {};
   const editable = ['parsed', 'needs_review'].includes(o.state);
   const processing = ['received', 'transcribing'].includes(o.state);
   app.innerHTML = `
-    <a href="#/inbox" class="small">← Inbox</a>
+    <a href="#/inbox" class="small">${t('← Inbox')}</a>
     <div class="spread" style="margin-top:6px"><h1>${esc(o.shopName)}</h1>${stateChip(o.state)}</div>
-    <p class="sub">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)} · <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">${esc(o.retailerPhone)}</a>${r.route ? ' · ' + esc(r.route) : ''}${r.udhaarBalance ? ` · Baqaya ${rs(r.udhaarBalance)}` : ''}</p>
-    ${o.retailerReply ? `<div class="banner err"><b>Retailer ka jawab (${ago(o.retailerReply.at)}):</b> “${esc(o.retailerReply.body)}” — call kar ke confirm karein; order khud cancel nahi hota.</div>` : ''}
-    ${r.isNew ? `<div class="banner warn">Naya number. <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">Shop ka naam aur route add karein</a>.</div>` : ''}
+    <p class="sub">${esc(o.id)} · ${srcIcon(o.source)} · ${ago(o.createdAt)} · <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}" dir="ltr">${esc(o.retailerPhone)}</a>${r.route ? ' · ' + esc(r.route) : ''}${r.udhaarBalance ? ` · ${t('Balance')} ${rs(r.udhaarBalance)}` : ''}</p>
+    ${o.retailerReply ? `<div class="banner err"><b>${t('Retailer replied')} (${ago(o.retailerReply.at)}):</b> “${esc(o.retailerReply.body)}” — ${t('Call to confirm. The order is never cancelled automatically.')}</div>` : ''}
+    ${r.isNew ? `<div class="banner warn">${t('New number.')} <a href="#/retailer/${encodeURIComponent(o.retailerPhone)}">${t('Add the shop name and route')}</a></div>` : ''}
     ${o.error ? `<div class="banner ${editable ? 'warn' : 'err'}">${esc(o.error)}</div>` : ''}
-    ${processing ? `<div class="banner ok">${o.state === 'transcribing' ? 'Amazon Transcribe voice note sun raha hai… (10–30 sec)' : 'Order process ho raha hai…'}</div>` : ''}
-
+    ${processing ? `<div class="banner ok">${t(o.state === 'transcribing' ? 'Speech-to-text is running…' : 'Processing the order…')}</div>` : ''}
     <div class="card">
-      ${o.audio ? `<div class="audio-box"><audio controls preload="none" src="/api/orders/${encodeURIComponent(o.id)}/audio${getPin() ? '?pin=' + encodeURIComponent(getPin()) : ''}"></audio></div>` : ''}
-      ${(o.transcript || o.text) ? `<div class="transcript" id="transcript">${transcriptHtml()}</div>
-        ${o.transcript && o.roman && o.transcript !== o.roman && /[ऀ-ॿ؀-ۿ]/.test(o.transcript) ? `<details class="small muted" style="margin-top:6px"><summary>Original transcript</summary>${esc(o.transcript)}</details>` : ''}` : ''}
-      ${o.processing ? `<p class="small muted" style="margin:8px 0 0">${o.processing.transcribeSeconds ? `Transcribe ${esc(o.processing.language)}: ${o.processing.transcribeSeconds}s · ` : ''}${o.processing.stt === 'browser' ? 'Speech-to-text in browser · ' : ''}Extracted by ${o.processing.extractor === 'bedrock' ? 'Amazon Bedrock' : 'rule parser'}${o.processing.bedrockError ? ' (Bedrock error, fell back)' : ''}</p>` : ''}
-      ${editable ? `<details ${!o.lines.length ? 'open' : ''} style="margin-top:10px"><summary class="small"><b>${o.inputType === 'audio' && !o.transcript ? 'Sun kar likhein (type what you hear)' : 'Text theek karein aur dobara parse karein'}</b></summary>
-        <textarea id="retype" placeholder="e.g. do peti tapal danedar, teen darjan lifebuoy">${esc(o.text || o.roman || '')}</textarea>
-        <button class="btn small" id="reparse" style="margin-top:6px">Parse again</button></details>` : ''}
+      ${o.audio ? `<div class="audio-box"><audio controls preload="none" src="/api/orders/${encodeURIComponent(o.id)}/audio?t=${encodeURIComponent(getToken())}"></audio></div>` : ''}
+      ${(o.transcript || o.text) ? `<div class="transcript" id="transcript" dir="auto">${transcriptHtml()}</div>
+        ${o.transcript && o.roman && o.transcript !== o.roman && /[ऀ-ॿ؀-ۿ]/.test(o.transcript) ? `<details class="small muted" style="margin-top:6px"><summary>${t('Original transcript')}</summary><div dir="auto">${esc(o.transcript)}</div></details>` : ''}` : ''}
+      ${o.processing ? `<p class="small muted" style="margin:8px 0 0">${o.processing.transcribeSeconds ? `Transcribe ${esc(o.processing.language)}: ${o.processing.transcribeSeconds}s · ` : ''}${o.processing.stt === 'browser' ? t('Speech-to-text in browser') + ' · ' : ''}${t('Extracted by')} ${o.processing.extractor === 'bedrock' ? 'Amazon Bedrock' : t('rule parser')}</p>` : ''}
+      ${editable ? `<details ${!o.lines.length ? 'open' : ''} style="margin-top:10px"><summary class="small"><b>${t(o.inputType === 'audio' && !o.transcript ? 'Type what you hear' : 'Fix the text and parse again')}</b></summary>
+        <textarea id="retype" dir="auto" placeholder="do peti tapal danedar, teen darjan lifebuoy">${esc(o.text || o.roman || '')}</textarea>
+        <button class="btn small" id="reparse" style="margin-top:6px">${t('Parse again')}</button></details>` : ''}
     </div>
-
     ${editable ? reviewHtml() : finalHtml()}
-    ${auditHtml()}
-  `;
+    ${auditHtml()}`;
   bindOrder();
   if (editable && rv.lines.length) schedulePreview(0);
 }
-
-function productOptions(selected) {
-  return `<option value="">— product chunein —</option>` + products.map(p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} · ${rs(p.price)}/${esc(p.unit)}</option>`).join('');
-}
-
-function lineHtml(l, i) {
+const productOptions = selected => `<option value="">${t('— choose product —')}</option>` + products.map(p => `<option value="${p.id}" ${p.id === selected ? 'selected' : ''}>${esc(p.name)} · ${rs(p.price)}/${esc(p.unit)}</option>`).join('');
+function lineHtml(l) {
   const pv = rv.preview?.lines?.find(x => x.id === l.id) || l;
   const color = l.manual ? (l.productId ? 'green' : 'red') : (pv.color || l.color || 'red');
-  const label = { green: 'Pakka', yellow: 'Check karein', red: 'Nahi mila' }[color];
+  const label = { green: t('Certain'), yellow: t('Check'), red: t('Not found') }[color];
   const alts = (l.alternatives || []).filter(a => productById[a] && a !== l.productId);
   return `
     <div class="line ${color}" data-id="${esc(l.id)}">
       <div class="spread"><span class="conf ${color}">${label}${l.confidence && !l.manual ? ` · ${Math.round(l.confidence * 100)}%` : ''}</span>
-        <button class="iconbtn" data-act="remove" title="Remove line" aria-label="Remove line">×</button></div>
-      ${l.heard ? `<div class="heard" data-act="hl" title="Tap to highlight in transcript">“${esc(l.heard)}”${l.matchedAlias ? ` <span class="small">(yaad hai: ${esc(l.matchedAlias)})</span>` : ''}</div>` : ''}
+        <button class="iconbtn" data-act="remove" title="${t('Remove line')}" aria-label="${t('Remove line')}">×</button></div>
+      ${l.heard ? `<div class="heard" data-act="hl" dir="auto" title="${t('Tap to highlight in transcript')}">“${esc(l.heard)}”${l.matchedAlias ? ` <span class="small">(${t('remembered')}: ${esc(l.matchedAlias)})</span>` : ''}</div>` : ''}
       <div class="line-grid">
-        <select data-f="productId" aria-label="Product">${productOptions(l.productId)}</select>
+        <select data-f="productId" aria-label="Product" dir="ltr">${productOptions(l.productId)}</select>
         <div class="qty-row">
-          <input type="number" min="0" step="0.5" inputmode="decimal" data-f="qty" value="${esc(l.qty)}" aria-label="Quantity">
-          <select data-f="unit" aria-label="Unit">${UNITS.map(([u, t]) => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          <input type="number" min="0" step="0.5" inputmode="decimal" data-f="qty" value="${esc(l.qty)}" aria-label="${t('Qty')}">
+          <select data-f="unit" aria-label="Unit">${UNITS().map(([u, n]) => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${n}</option>`).join('')}</select>
           <span></span>
         </div>
       </div>
-      ${alts.length && color !== 'green' ? `<div class="sugg">${alts.map(a => `<button class="chip" data-act="pick" data-pid="${a}">${esc(productById[a].name)}</button>`).join('')}</div>` : ''}
-      <div class="calc" data-calc="${esc(l.id)}">${calcHtml(pv)}</div>
+      ${alts.length && color !== 'green' ? `<div class="sugg" dir="ltr">${alts.map(a => `<button class="chip" data-act="pick" data-pid="${a}">${esc(productById[a].name)}</button>`).join('')}</div>` : ''}
+      <div class="calc" data-calc="${esc(l.id)}" dir="ltr">${calcHtml(pv)}</div>
       <div data-stock="${esc(l.id)}">${stockHtml(pv)}</div>
     </div>`;
 }
-const calcHtml = pv => pv.productId ? `<span>= <b>${pv.qtyBase}</b> ${esc(pv.baseUnit || '')}${pv.cartonSize > 1 ? ` (carton = ${pv.cartonSize})` : ''}</span><span>${rs(pv.price)} × ${pv.qtyBase} = <b>${rs(pv.lineTotal)}</b></span>` : '<span>Product chunein</span>';
-const stockHtml = pv => pv.shortfall ? `<div class="stockwarn">⚠ Stock sirf ${pv.available} ${esc(pv.baseUnit)}.
-  <button class="chip" data-act="reduce" data-n="${pv.available}">${pv.available} kar dein</button>
-  ${pv.substitute ? `<button class="chip" data-act="sub" data-pid="${pv.substitute.productId}">Badal kar ${esc(pv.substitute.name)}</button>` : ''}</div>` : '';
-
+const calcHtml = pv => pv.productId ? `<span>= <b>${pv.qtyBase}</b> ${esc(pv.baseUnit || '')}${pv.cartonSize > 1 ? ` (carton = ${pv.cartonSize})` : ''}</span><span>${rs(pv.price)} × ${pv.qtyBase} = <b>${rs(pv.lineTotal)}</b></span>` : `<span>${t('Choose a product')}</span>`;
+const stockHtml = pv => pv.shortfall ? `<div class="stockwarn">⚠ ${t('Only')} ${pv.available} ${esc(pv.baseUnit)} ${t('in stock.')}
+  <button class="chip" data-act="reduce" data-n="${pv.available}">${t('Make it')} ${pv.available}</button>
+  ${pv.substitute ? `<button class="chip" data-act="sub" data-pid="${pv.substitute.productId}">${t('Swap for')} ${esc(pv.substitute.name)}</button>` : ''}</div>` : '';
 function reviewHtml() {
   return `
-    <h2>Items (${rv.lines.length})</h2>
+    <h2 id="itemsHead">${t('Items')} (${rv.lines.length})</h2>
     <div id="lines">${rv.lines.map(lineHtml).join('')}</div>
-    <button class="btn small" id="addLine">+ Item add karein</button>
-    ${rv.order.notes ? `<div class="card" style="margin-top:12px"><b>Note:</b> ${esc(rv.order.notes)}</div>` : ''}
-    <h2>Customer ko jane wala message</h2>
-    <div class="wa"><div class="wa-head">To ${esc(rv.order.shopName)} · ${esc(rv.order.retailerPhone)} · ${rv.order.source === 'whatsapp' && cfg.twilio ? 'via WhatsApp' : 'simulated (not sent)'}</div>
-      <div class="wa-bubble" id="msg">…</div></div>
+    <button class="btn small" id="addLine">${t('+ Add item')}</button>
+    ${rv.order.notes ? `<div class="card" style="margin-top:12px"><b>${t('Note')}:</b> ${esc(rv.order.notes)}</div>` : ''}
+    <h2>${t('Message to the customer')}</h2>
+    <div class="wa"><div class="wa-head">→ ${esc(rv.order.shopName)} · <span dir="ltr">${esc(rv.order.retailerPhone)}</span> · ${t(rv.order.source === 'whatsapp' && cfg.twilio ? 'via WhatsApp' : 'simulated (not sent)')}</div>
+      <div class="wa-bubble" id="msg" dir="ltr">…</div></div>
     <div class="sticky-actions">
       <ul class="blockers" id="blockers"></ul>
       <div class="spread card" style="margin:0">
-        <div><div class="small muted">Kul</div><div class="total" id="total">…</div></div>
-        <button class="btn primary" id="approve" disabled>Approve &amp; send ✓</button>
+        <div><div class="small muted">${t('Total')}</div><div class="total" id="total">…</div></div>
+        <button class="btn primary" id="approve" disabled>${t('Approve & send ✓')}</button>
       </div>
     </div>`;
 }
-
+const unitShort = l => ({ carton: 'peti', piece: l.baseUnit || 'pc' })[l.unit] || l.unit;
 function finalHtml() {
-  const o = rv.order;
-  const lines = o.lines || [];
-  const conf = o.confirmation;
+  const o = rv.order, lines = o.lines || [], conf = o.confirmation;
   const next = { approved: ['packed', 'delivered'], confirmed: ['packed', 'delivered'], packed: ['delivered'] }[o.state] || [];
   return `
-    <h2>Items</h2>
+    <h2>${t('Items')}</h2>
     <div class="card table-wrap"><table>
-      <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Total</th></tr></thead>
-      <tbody>${lines.map(l => `<tr><td>${esc(l.productName || '—')}<div class="small muted">“${esc(l.heard || '')}”</div></td><td class="num">${esc(l.qty)} ${esc(({ carton: 'peti', piece: l.baseUnit || 'adad' })[l.unit] || l.unit)}<div class="small muted">${l.qtyBase} ${esc(l.baseUnit || '')}</div></td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><th colspan="2">Kul</th><th class="num">${rs(o.total)}</th></tr></tfoot>
+      <thead><tr><th>${t('Item')}</th><th class="num">${t('Qty')}</th><th class="num">${t('Total')}</th></tr></thead>
+      <tbody>${lines.map(l => `<tr><td dir="ltr">${esc(l.productName || '—')}<div class="small muted" dir="auto">“${esc(l.heard || '')}”</div></td><td class="num">${esc(l.qty)} ${esc(unitShort(l))}<div class="small muted">${l.qtyBase} ${esc(l.baseUnit || '')}</div></td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="2">${t('Total')}</th><th class="num">${rs(o.total)}</th></tr></tfoot>
     </table>
-    ${o.metrics ? `<p class="small muted">Approved ${o.metrics.minutesToApprove} min after it arrived · ${o.metrics.linesEdited} of ${o.metrics.linesParsed} lines edited · ${o.metrics.aliasesLearned} nicknames learned</p>` : ''}</div>
-    ${conf ? `<h2>Confirmation</h2><div class="wa"><div class="wa-head">${conf.simulated ? 'Simulated — ' + esc(conf.reason || '') : conf.error ? 'Send failed: ' + esc(conf.error) : 'Sent via WhatsApp · ' + esc(conf.sid || '')} · ${ago(conf.at)}</div><div class="wa-bubble">${esc(conf.body)}</div></div>` : ''}
+    ${o.metrics ? `<p class="small muted">${t('Approved {m} min after it arrived · {e} of {p} lines edited · {a} nicknames learned', { m: o.metrics.minutesToApprove, e: o.metrics.linesEdited, p: o.metrics.linesParsed, a: o.metrics.aliasesLearned })}</p>` : ''}</div>
+    ${conf ? `<h2>${t('Confirmation')}</h2><div class="wa"><div class="wa-head">${conf.simulated ? t('Simulated') : conf.error ? t('Send failed') + ': ' + esc(conf.error) : t('Sent via WhatsApp') + ' · ' + esc(conf.sid || '')} · ${ago(conf.at)}</div><div class="wa-bubble" dir="ltr">${esc(conf.body)}</div></div>` : ''}
     <div class="row no-print" style="margin-top:12px">
-      ${next.map(s => `<button class="btn ${s === 'delivered' ? 'primary' : ''}" data-status="${s}">${s === 'packed' ? 'Mark packed' : 'Mark delivered'}</button>`).join('')}
-      ${!['delivered', 'cancelled'].includes(o.state) ? '<button class="btn danger" data-status="cancelled">Cancel order</button>' : ''}
+      ${next.map(s => `<button class="btn ${s === 'delivered' ? 'primary' : ''}" data-status="${s}">${t(s === 'packed' ? 'Mark packed' : 'Mark delivered')}</button>`).join('')}
+      ${!['delivered', 'cancelled'].includes(o.state) ? `<button class="btn danger" data-status="cancelled">${t('Cancel order')}</button>` : ''}
     </div>`;
 }
-
 function auditHtml() {
   if (!rv.audit?.length) return '';
-  return `<details class="card" style="margin-top:16px"><summary><b>Audit log</b> <span class="small muted">(${rv.audit.length} steps)</span></summary>
-    <ul class="timeline" style="margin-top:10px">${rv.audit.map(a => `<li><b>${esc(STATE_LABEL[a.state] || a.state)}</b> · ${esc(a.actor)} · ${new Date(a.at).toLocaleTimeString()}
-      ${a.edits !== undefined ? `<span class="muted"> · ${a.edits} edits</span>` : ''}${a.learned?.length ? `<span class="muted"> · learned: ${esc(a.learned.join(', '))}</span>` : ''}${a.extractor ? `<span class="muted"> · ${esc(a.extractor)}</span>` : ''}${a.simulated ? '<span class="muted"> · simulated send</span>' : ''}${a.error ? `<span class="muted"> · ${esc(a.error)}</span>` : ''}</li>`).join('')}</ul></details>`;
+  return `<details class="card" style="margin-top:16px"><summary><b>${t('Audit log')}</b> <span class="small muted">(${rv.audit.length} ${t('steps')})</span></summary>
+    <ul class="timeline" style="margin-top:10px">${rv.audit.map(a => `<li><b>${esc(stateLabel(a.state))}</b> · ${esc(a.actor)} · ${new Date(a.at).toLocaleTimeString()}
+      ${a.edits !== undefined ? `<span class="muted"> · ${a.edits} ${t('edits')}</span>` : ''}${a.learned?.length ? `<span class="muted"> · ${t('learned')}: ${esc(a.learned.join(', '))}</span>` : ''}${a.extractor ? `<span class="muted"> · ${esc(a.extractor)}</span>` : ''}${a.simulated ? `<span class="muted"> · ${t('simulated send')}</span>` : ''}${a.error ? `<span class="muted"> · ${esc(a.error)}</span>` : ''}</li>`).join('')}</ul></details>`;
 }
-
 function bindOrder() {
   const id = rv.order.id;
   $('#reparse')?.addEventListener('click', async () => {
     const text = $('#retype').value.trim();
-    if (!text) return toast('Pehle order likhein');
+    if (!text) return toast(t('Type the order first'));
     $('#reparse').disabled = true;
-    try { await api(`/api/orders/${encodeURIComponent(id)}/reprocess`, { method: 'POST', body: { text } }); await renderOrder(id); toast('Dobara parse ho gaya'); }
+    try { await api(`/api/orders/${encodeURIComponent(id)}/reprocess`, { method: 'POST', body: { text } }); await renderOrder(id); toast(t('Parsed again')); }
     catch (e) { toast(e.message); $('#reparse').disabled = false; }
   });
   $$('[data-status]').forEach(b => b.addEventListener('click', async () => {
     const st = b.dataset.status;
-    if (st === 'cancelled' && !(await confirmDialog('Order cancel karein?', `<p>${esc(rv.order.id)} cancel ho jaye ga aur reserved stock wapas aa jaye ga.</p>`, 'Cancel order'))) return;
-    try { await api(`/api/orders/${encodeURIComponent(id)}/status`, { method: 'POST', body: { state: st } }); toast('Updated'); await renderOrder(id); }
+    if (st === 'cancelled' && !(await confirmDialog(t('Cancel this order?'), `<p>${esc(rv.order.id)} — ${t('The order will be cancelled and reserved stock returned.')}</p>`, t('Cancel order')))) return;
+    try { await api(`/api/orders/${encodeURIComponent(id)}/status`, { method: 'POST', body: { state: st } }); toast(t('Updated')); await renderOrder(id); }
     catch (e) { toast(e.message); }
   }));
   const linesEl = $('#lines');
@@ -287,7 +430,7 @@ function bindOrder() {
     const lineEl = e.target.closest('.line'); if (!lineEl) return;
     const l = rv.lines.find(x => x.id === lineEl.dataset.id); const f = e.target.dataset.f;
     if (f === 'productId') { l.productId = e.target.value || null; l.manual = true; l.confidence = 1; redrawLines(); }
-    else if (f === 'unit') { l.unit = e.target.value; l.manual = l.manual || false; schedulePreview(); }
+    else if (f === 'unit') { l.unit = e.target.value; schedulePreview(); }
   });
   linesEl.addEventListener('input', e => {
     if (e.target.dataset.f !== 'qty') return;
@@ -296,12 +439,12 @@ function bindOrder() {
   });
   linesEl.addEventListener('click', e => {
     const btn = e.target.closest('[data-act]'); if (!btn) return;
-    const lineEl = btn.closest('.line'); const l = rv.lines.find(x => x.id === lineEl.dataset.id);
+    const l = rv.lines.find(x => x.id === btn.closest('.line').dataset.id);
     const act = btn.dataset.act;
     if (act === 'remove') { rv.lines = rv.lines.filter(x => x !== l); redrawLines(); }
-    if (act === 'pick' || act === 'sub') { l.productId = btn.dataset.pid; l.manual = true; l.confidence = 1; if (act === 'sub') { l.unit = 'piece'; l.qty = (rv.preview?.lines?.find(x => x.id === l.id)?.qtyBase) || l.qty; } redrawLines(); }
-    if (act === 'reduce') { const pv = rv.preview?.lines?.find(x => x.id === l.id); l.unit = 'piece'; l.qty = Number(btn.dataset.n); if (pv) l.manual = true; redrawLines(); }
-    if (act === 'hl') { rv.highlight = l.heard; const t = $('#transcript'); if (t) { t.innerHTML = transcriptHtml(); t.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }
+    if (act === 'pick' || act === 'sub') { l.productId = btn.dataset.pid; l.manual = true; l.confidence = 1; if (act === 'sub') { l.unit = 'piece'; l.qty = rv.preview?.lines?.find(x => x.id === l.id)?.qtyBase || l.qty; } redrawLines(); }
+    if (act === 'reduce') { l.unit = 'piece'; l.qty = Number(btn.dataset.n); l.manual = true; redrawLines(); }
+    if (act === 'hl') { rv.highlight = l.heard; const tr = $('#transcript'); if (tr) { tr.innerHTML = transcriptHtml(); tr.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }
   });
   $('#addLine').addEventListener('click', () => {
     rv.lines.push({ id: 'M' + Date.now().toString(36), heard: '', productId: null, qty: 1, unit: 'carton', confidence: 1, manual: true, alternatives: [] });
@@ -309,8 +452,7 @@ function bindOrder() {
   });
   $('#approve').addEventListener('click', approveFlow);
 }
-function redrawLines() { $('#lines').innerHTML = rv.lines.map(lineHtml).join(''); $('h2').textContent = `Items (${rv.lines.length})`; schedulePreview(0); }
-
+function redrawLines() { $('#lines').innerHTML = rv.lines.map(lineHtml).join(''); $('#itemsHead').textContent = `${t('Items')} (${rv.lines.length})`; schedulePreview(0); }
 let pvTimer;
 function schedulePreview(delay = 280) {
   clearTimeout(pvTimer);
@@ -322,42 +464,38 @@ function schedulePreview(delay = 280) {
         const c = $(`[data-calc="${CSS.escape(l.id)}"]`); if (c) c.innerHTML = calcHtml(l);
         const s = $(`[data-stock="${CSS.escape(l.id)}"]`); if (s) s.innerHTML = stockHtml(l);
         const el = $(`.line[data-id="${CSS.escape(l.id)}"]`);
-        const mine = rv.lines.find(x => x.id === l.id);
-        if (el && mine?.manual) { el.classList.remove('yellow', 'red', 'green'); el.classList.add(l.productId ? 'green' : 'red'); }
+        if (el && rv.lines.find(x => x.id === l.id)?.manual) { el.classList.remove('yellow', 'red', 'green'); el.classList.add(l.productId ? 'green' : 'red'); }
       }
       $('#msg').textContent = pv.message;
       $('#total').textContent = rs(pv.total);
-      const unsure = rv.lines.filter(l => !l.manual && (pv.lines.find(x => x.id === l.id)?.color) === 'yellow').length;
-      const blockers = [...pv.blocking];
-      $('#blockers').innerHTML = blockers.map(b => `<li>${esc(b)}</li>`).join('') + (unsure && !blockers.length ? `<li style="color:var(--amber)">${unsure} item(s) yellow hain — check kar ke approve karein</li>` : '');
-      $('#approve').disabled = blockers.length > 0;
+      const unsure = rv.lines.filter(l => !l.manual && pv.lines.find(x => x.id === l.id)?.color === 'yellow').length;
+      $('#blockers').innerHTML = pv.blocking.map(b => `<li>${esc(b)}</li>`).join('') + (unsure && !pv.blocking.length ? `<li style="color:var(--amber)">${unsure} ${t('item(s) are yellow. Check them, then approve.')}</li>` : '');
+      $('#approve').disabled = pv.blocking.length > 0;
     } catch (e) { toast(e.message); }
   }, delay);
 }
-
 async function approveFlow() {
   const pv = rv.preview; if (!pv) return;
   const viaWa = rv.order.source === 'whatsapp' && cfg.twilio;
-  const ok = await confirmDialog('Approve karein aur bhej dein?',
-    `<p class="small">${viaWa ? 'Yeh message WhatsApp par' : 'Yeh message (simulated)'} <b>${esc(rv.order.shopName)}</b> (${esc(rv.order.retailerPhone)}) ko jaye ga. Stock reserve ho jaye ga.</p>
-     <div class="wa"><div class="wa-bubble">${esc(pv.message)}</div></div>`, viaWa ? 'Approve & send' : 'Approve');
+  const ok = await confirmDialog(t('Approve and send?'),
+    `<p class="small">${t('This message goes to')} <b>${esc(rv.order.shopName)}</b> (<span dir="ltr">${esc(rv.order.retailerPhone)}</span>) — ${t(viaWa ? 'via WhatsApp' : 'simulated (not sent)')}. ${t('Stock will be reserved.')}</p>
+     <div class="wa"><div class="wa-bubble" dir="ltr">${esc(pv.message)}</div></div>`, t(viaWa ? 'Approve & send' : 'Approve'));
   if (!ok) return;
   $('#approve').disabled = true;
   try {
     const res = await api(`/api/orders/${encodeURIComponent(rv.order.id)}/approve`, { method: 'POST', body: { lines: rv.lines } });
     await refreshProducts();
-    toast(res.learned?.length ? `Approved ✓ · Naye naam yaad: ${res.learned.map(a => a.text).join(', ')}` : 'Approved ✓', 4000);
+    toast(res.learned?.length ? `${t('Approved ✓')} · ${t('New nicknames learned')}: ${res.learned.map(a => a.text).join(', ')}` : t('Approved ✓'), 4000);
     await renderOrder(rv.order.id);
   } catch (e) { toast(e.message, 4000); $('#approve').disabled = false; }
 }
 
-// ---------------- browser speech-to-text (Chrome Web Speech API) ----------------
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const STT_LANGS = [['ur-PK', 'Urdu (Pakistan)'], ['hi-IN', 'Hindi / Urdu (bol chaal)'], ['pa-IN', 'Punjabi'], ['en-IN', 'English']];
-function startDictation(lang, onText) {
+// ---------------- speech-to-text in the browser ----------------
+const STT_LANGS = [['ur-PK', 'اردو — Urdu (Pakistan)'], ['hi-IN', 'Urdu/Hindi (bol chaal)'], ['pa-IN', 'پنجابی — Punjabi'], ['en-IN', 'English']];
+function startDictation(code, onText) {
   if (!SR) return null;
   const rec = new SR();
-  rec.lang = lang; rec.continuous = true; rec.interimResults = true;
+  rec.lang = code; rec.continuous = true; rec.interimResults = true;
   let finalText = '';
   rec.onresult = e => {
     let interim = '';
@@ -373,53 +511,53 @@ function startDictation(lang, onText) {
   try { rec.start(); } catch { return null; }
   return { stop: () => { rec._keep = false; rec.stop(); }, text: () => finalText.trim() };
 }
-const langSelect = id => `<select id="${id}" style="max-width:220px">${STT_LANGS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+const langSelect = id => `<select id="${id}" style="max-width:260px">${STT_LANGS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
 
 // ---------------- new order (retailer simulator) ----------------
 async function renderNew() {
   retailers = await api('/api/retailers');
   app.innerHTML = `
-    <h1>Naya order</h1>
-    <p class="sub">Retailer ki taraf se order bhejein — WhatsApp sandbox ke baghair demo ke liye.</p>
+    <h1>${t('New order')}</h1>
+    <p class="sub">${t('Send an order as a retailer, for demos without the WhatsApp sandbox.')}</p>
     <div class="card">
-      <label class="field" for="who">Kaun bhej raha hai? (synthetic shop)</label>
-      <select id="who">${retailers.map(r => `<option value="${esc(r.phone)}" ${r.shopName.startsWith('Shabbir') ? 'selected' : ''}>${esc(r.shopName)} · ${esc(r.route)}</option>`).join('')}</select>
+      <label class="field" for="who">${t('Who is ordering? (sample shop)')}</label>
+      <select id="who" dir="ltr">${retailers.map(r => `<option value="${esc(r.phone)}" ${r.shopName.startsWith('Shabbir') ? 'selected' : ''}>${esc(r.shopName)} · ${esc(r.route)}</option>`).join('')}</select>
       <div class="tabs2" style="margin-top:14px">
-        <button class="chip active" data-mode="voice">🎙 Voice note</button>
-        <button class="chip" data-mode="text">⌨ Likh kar</button>
-        <button class="chip" data-mode="file">📁 Audio file</button>
+        <button class="chip active" data-mode="voice">🎙 ${t('Voice note')}</button>
+        <button class="chip" data-mode="text">⌨ ${t('Type it')}</button>
+        <button class="chip" data-mode="file">📁 ${t('Audio file')}</button>
       </div>
       <div id="modeBody"></div>
     </div>
-    ${cfg.twilio ? `<div class="card small"><b>Real WhatsApp:</b> join the Twilio sandbox, then send a voice note to <b>${esc(cfg.twilioFrom.replace('whatsapp:', ''))}</b>. It lands in the Inbox automatically.</div>` : ''}`;
+    ${cfg.twilio ? `<div class="card small"><b>${t('Real WhatsApp')}:</b> ${t('Join the Twilio sandbox, then send a voice note to')} <b dir="ltr">${esc(cfg.twilioFrom.replace('whatsapp:', ''))}</b>.</div>` : ''}`;
   const body = $('#modeBody');
   const modes = {
     voice: () => {
-      body.innerHTML = `${!cfg.transcribe ? (SR ? `<div class="row small" style="margin-bottom:6px"><span class="muted">Zubaan:</span> ${langSelect('sttLang')}</div><p class="small muted" style="margin:0 0 6px">Speech-to-text runs in this browser while you record; the audio is kept as proof.</p>` : '<div class="banner warn small">This browser has no speech-to-text (use Chrome or Edge). You can still record and type what you hear on the review screen.</div>') : ''}
+      body.innerHTML = `${!cfg.transcribe ? (SR ? `<div class="row small" style="margin-bottom:6px"><span class="muted">${t('Language')}:</span> ${langSelect('sttLang')}</div><p class="small muted" style="margin:0 0 6px">${t('Speech-to-text runs in this browser while you record; the audio is kept as proof.')}</p>` : `<div class="banner warn small">${t('This browser has no speech-to-text (use Chrome or Edge). You can still record and type what you hear on the review screen.')}</div>`) : ''}
         <button class="rec" id="rec" aria-label="Record"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <p class="small muted" style="text-align:center" id="recHint">Dabayein aur bolein — phir dobara dabayein</p>
-        <div class="transcript" id="liveText" hidden></div>
+        <p class="small muted" style="text-align:center" id="recHint">${t('Tap and speak, then tap again')}</p>
+        <div class="transcript" id="liveText" dir="auto" hidden></div>
         <div id="recOut"></div>`;
+      if (lang === 'ur' && $('#sttLang')) $('#sttLang').value = 'ur-PK';
       let mr, chunks = [], t0, timer, dict = null, heard = '';
       $('#rec').addEventListener('click', async () => {
         if (mr && mr.state === 'recording') { mr.stop(); return; }
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+          const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find(x => window.MediaRecorder?.isTypeSupported?.(x)) || '';
           mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); chunks = [];
           mr.ondataavailable = e => e.data.size && chunks.push(e.data);
           mr.onstop = () => {
-            stream.getTracks().forEach(t => t.stop()); clearInterval(timer);
+            stream.getTracks().forEach(x => x.stop()); clearInterval(timer);
             if (dict) { dict.stop(); heard = dict.text() || heard; dict = null; }
-            $('#rec').classList.remove('on'); $('#recHint').textContent = 'Recorded. Dobara record karne ke liye dabayein.';
+            $('#rec').classList.remove('on'); $('#recHint').textContent = t('Recorded. Tap to record again.');
             const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
-            const url = URL.createObjectURL(blob);
-            $('#recOut').innerHTML = `<audio controls src="${url}" style="width:100%"></audio>
-              ${!cfg.transcribe ? `<label class="field">Suna gaya text (theek kar sakte hain)</label><textarea id="saidText" placeholder="do peti tapal danedar…">${esc(heard)}</textarea>` : ''}
-              <button class="btn primary block" id="sendVoice" style="margin-top:10px">Voice note bhejein →</button>`;
+            $('#recOut').innerHTML = `<audio controls src="${URL.createObjectURL(blob)}" style="width:100%"></audio>
+              ${!cfg.transcribe ? `<label class="field">${t('Text heard (you can correct it)')}</label><textarea id="saidText" dir="auto" placeholder="do peti tapal danedar…">${esc(heard)}</textarea>` : ''}
+              <button class="btn primary block" id="sendVoice" style="margin-top:10px">${t('Send voice note →')}</button>`;
             $('#sendVoice').addEventListener('click', async () => {
               const fd = new FormData();
-              const ext = (blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm');
+              const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
               fd.append('audio', blob, `voice.${ext}`); fd.append('phone', $('#who').value);
               if ($('#saidText')?.value) fd.append('text', $('#saidText').value);
               $('#sendVoice').disabled = true;
@@ -432,39 +570,40 @@ async function renderNew() {
             dict = startDictation($('#sttLang').value, (all, fin) => { heard = fin || all; $('#liveText').textContent = all || '…'; });
           }
           mr.start(); t0 = Date.now(); $('#rec').classList.add('on');
-          timer = setInterval(() => ($('#recHint').textContent = `Recording… ${Math.round((Date.now() - t0) / 1000)}s — rokne ke liye dabayein`), 500);
-        } catch (e) { toast('Mic not available: ' + e.message); }
+          timer = setInterval(() => ($('#recHint').textContent = `${t('Recording…')} ${Math.round((Date.now() - t0) / 1000)}s — ${t('tap to stop')}`), 500);
+        } catch (e) { toast(t('Microphone not available') + ': ' + e.message); }
       });
     },
     text: () => {
-      body.innerHTML = `<label class="field" for="otext">Order (Roman Urdu, Urdu, Hindi ya English)</label>
-        <textarea id="otext" placeholder="do peti tapal danedar, teen darjan lifebuoy…"></textarea>
-        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">🎤 Bol kar likhein</button></div>` : ''}
-        <p class="small muted">Samples:</p>
-        <div class="row">${SAMPLES.map((s, i) => `<button class="chip sample" data-s="${i}">${esc(s.slice(0, 60))}…</button>`).join('')}</div>
-        <button class="btn primary block" id="sendText" style="margin-top:12px">Order bhejein →</button>`;
+      body.innerHTML = `<label class="field" for="otext">${t('Order (Roman Urdu, Urdu, Hindi or English)')}</label>
+        <textarea id="otext" dir="auto" placeholder="do peti tapal danedar, teen darjan lifebuoy…"></textarea>
+        ${SR ? `<div class="row" style="margin-top:6px">${langSelect('dictLang')}<button class="btn small" id="dictBtn" type="button">${t('🎤 Speak to type')}</button></div>` : ''}
+        <p class="small muted">${t('Samples:')}</p>
+        <div class="row">${SAMPLES.map((s, i) => `<button class="chip sample" data-s="${i}" dir="auto">${esc(s.slice(0, 60))}…</button>`).join('')}</div>
+        <button class="btn primary block" id="sendText" style="margin-top:12px">${t('Send order →')}</button>`;
+      if (lang === 'ur' && $('#dictLang')) $('#dictLang').value = 'ur-PK';
       body.addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) $('#otext').value = SAMPLES[b.dataset.s]; });
       let dictT = null;
       $('#dictBtn')?.addEventListener('click', () => {
-        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = '🎤 Bol kar likhein'; return; }
+        if (dictT) { dictT.stop(); dictT = null; $('#dictBtn').textContent = t('🎤 Speak to type'); return; }
         const before = $('#otext').value ? $('#otext').value + ' ' : '';
         dictT = startDictation($('#dictLang').value, all => ($('#otext').value = before + all));
-        if (dictT) $('#dictBtn').textContent = '⏹ Rok dein';
+        if (dictT) $('#dictBtn').textContent = t('⏹ Stop');
       });
       $('#sendText').addEventListener('click', async () => {
-        const text = $('#otext').value.trim(); if (!text) return toast('Order likhein');
+        const text = $('#otext').value.trim(); if (!text) return toast(t('Type the order'));
         $('#sendText').disabled = true;
         try { const o = await api('/api/orders/text', { method: 'POST', body: { phone: $('#who').value, text } }); location.hash = `#/order/${o.id}`; }
         catch (e) { toast(e.message); $('#sendText').disabled = false; }
       });
     },
     file: () => {
-      body.innerHTML = `<label class="field" for="afile">WhatsApp voice note (.ogg / .opus / .m4a / .mp3 / .wav)</label>
+      body.innerHTML = `<label class="field" for="afile">${t('WhatsApp voice note (.ogg / .opus / .m4a / .mp3 / .wav)')}</label>
         <input type="file" id="afile" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm">
-        <label class="field">Optional: what was said</label><textarea id="ftext"></textarea>
-        <button class="btn primary block" id="sendFile" style="margin-top:12px">Upload →</button>`;
+        <label class="field">${t('Optional: what was said')}</label><textarea id="ftext" dir="auto"></textarea>
+        <button class="btn primary block" id="sendFile" style="margin-top:12px">${t('Upload →')}</button>`;
       $('#sendFile').addEventListener('click', async () => {
-        const f = $('#afile').files[0]; if (!f) return toast('File chunein');
+        const f = $('#afile').files[0]; if (!f) return toast(t('Choose a file'));
         const fd = new FormData(); fd.append('audio', f); fd.append('phone', $('#who').value);
         if ($('#ftext').value) fd.append('text', $('#ftext').value);
         $('#sendFile').disabled = true;
@@ -473,9 +612,7 @@ async function renderNew() {
       });
     }
   };
-  $$('[data-mode]').forEach(b => b.addEventListener('click', () => {
-    $$('[data-mode]').forEach(x => x.classList.toggle('active', x === b)); modes[b.dataset.mode]();
-  }));
+  $$('[data-mode]').forEach(b => b.addEventListener('click', () => { $$('[data-mode]').forEach(x => x.classList.toggle('active', x === b)); modes[b.dataset.mode](); }));
   modes.voice();
 }
 
@@ -484,83 +621,78 @@ async function renderPicklist(routeName) {
   retailers = await api('/api/retailers');
   const routes = [...new Set(retailers.map(r => r.route))].sort();
   const pl = await api('/api/picklist' + (routeName ? `?route=${encodeURIComponent(routeName)}` : ''));
-  const biz = cfg.business?.name || '';
   app.innerHTML = `
-    <div class="spread"><div><h1>Pick list</h1><p class="sub">Approved orders, packing ke liye. ${esc(pl.route)}</p></div>
-      <button class="btn small no-print" onclick="window.print()">Print</button></div>
+    <div class="spread"><div><h1>${t('Pick list')}</h1><p class="sub">${t('Approved orders, ready for packing.')} ${esc(routeName || t('All routes'))}</p></div>
+      <button class="btn small no-print" onclick="window.print()">${t('Print')}</button></div>
     <div class="chips no-print">
-      <a class="chip ${!routeName ? 'active' : ''}" href="#/picklist">All</a>
+      <a class="chip ${!routeName ? 'active' : ''}" href="#/picklist">${t('All')}</a>
       ${routes.map(r => `<a class="chip ${r === routeName ? 'active' : ''}" href="#/picklist/${encodeURIComponent(r)}">${esc(r)}</a>`).join('')}
     </div>
     ${pl.items.length ? `
     <div class="card table-wrap"><table>
-      <thead><tr><th>Item</th><th class="num">Peti</th><th class="num">Khula</th><th class="num">Total</th><th class="num">Shops</th></tr></thead>
-      <tbody>${pl.items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${i.cartons}</td><td class="num">${i.loose}</td><td class="num">${i.qtyBase} ${esc(i.unit)}</td><td class="num">${i.shops}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>${t('Item')}</th><th class="num">${t('Cartons')}</th><th class="num">${t('Loose')}</th><th class="num">${t('Total')}</th><th class="num">${t('Shops')}</th></tr></thead>
+      <tbody>${pl.items.map(i => `<tr><td dir="ltr">${esc(i.name)}</td><td class="num">${i.cartons}</td><td class="num">${i.loose}</td><td class="num">${i.qtyBase} ${esc(i.unit)}</td><td class="num">${i.shops}</td></tr>`).join('')}</tbody>
     </table></div>
-    <div class="row no-print" style="margin-bottom:8px"><button class="btn small" id="allPacked">Sab packed mark karein</button></div>
-    <h2>Challans (${pl.orders.length})</h2>
+    <div class="row no-print" style="margin-bottom:8px"><button class="btn small" id="allPacked">${t('Mark all packed')}</button></div>
+    <h2>${t('Challans')} (${pl.orders.length})</h2>
     ${pl.orders.map(o => `<div class="card challan">
-      <div class="spread"><div><b>${esc(o.shopName)}</b><div class="small muted">${esc(o.id)} · ${esc(o.retailerPhone)} · ${esc(o.route)}</div></div><div class="small muted">${esc(biz)}<br>${new Date().toLocaleDateString()}</div></div>
-      <table style="margin-top:8px"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
-      <tbody>${o.lines.map(l => `<tr><td>${esc(l.productName)}</td><td class="num">${l.qtyBase} ${esc(l.baseUnit)}</td><td class="num">${rs(l.price)}</td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><th colspan="3">Total</th><th class="num">${rs(o.total)}</th></tr></tfoot></table>
-      <p class="small muted">Received by: ____________ &nbsp; · SYNTHETIC DEMO DATA</p>
-    </div>`).join('')}` : '<div class="empty card">Abhi koi approved order nahi.</div>'}`;
+      <div class="spread"><div><b>${esc(o.shopName)}</b><div class="small muted">${esc(o.id)} · <span dir="ltr">${esc(o.retailerPhone)}</span> · ${esc(o.route)}</div></div><div class="small muted">${esc(me?.business || '')}<br>${new Date().toLocaleDateString()}</div></div>
+      <table style="margin-top:8px"><thead><tr><th>${t('Item')}</th><th class="num">${t('Qty')}</th><th class="num">${t('Rate')}</th><th class="num">${t('Amount')}</th></tr></thead>
+      <tbody>${o.lines.map(l => `<tr><td dir="ltr">${esc(l.productName)}</td><td class="num">${l.qtyBase} ${esc(l.baseUnit)}</td><td class="num">${rs(l.price)}</td><td class="num">${rs(l.lineTotal)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="3">${t('Total')}</th><th class="num">${rs(o.total)}</th></tr></tfoot></table>
+      <p class="small muted">${t('Received by')}: ____________ · SYNTHETIC DEMO DATA</p>
+    </div>`).join('')}` : `<div class="empty card">${t('No approved orders yet.')}</div>`}`;
   $('#allPacked')?.addEventListener('click', async () => {
     for (const o of pl.orders) await api(`/api/orders/${encodeURIComponent(o.id)}/status`, { method: 'POST', body: { state: 'packed' } }).catch(() => {});
-    toast(`${pl.orders.length} orders packed`); renderPicklist(routeName);
+    toast(`${pl.orders.length} ${t('orders packed')}`); renderPicklist(routeName);
   });
 }
 
-// ---------------- catalog & aliases ----------------
+// ---------------- catalog ----------------
 async function renderCatalog() {
   await refreshProducts();
   const aliases = await api('/api/aliases');
   const learned = aliases.filter(a => a.addedBy !== 'seed');
   app.innerHTML = `
-    <h1>Catalog</h1>
-    <p class="sub">Products, stock aur customers ke istemal kiye naam (nicknames). Har correction se naam yaad hota hai.</p>
-    <h2>Nicknames (${aliases.length}) · ${learned.length} learned</h2>
+    <h1>${t('Catalog')}</h1>
+    <p class="sub">${t('Products, stock and the names customers use for them. Every correction teaches a new name.')}</p>
+    <h2>${t('Nicknames')} (${aliases.length}) · ${learned.length} ${t('learned')}</h2>
     <div class="card">
       <div class="row" style="align-items:stretch">
-        <input type="text" id="aliasText" placeholder="e.g. laal dabba chai" style="flex:1;min-width:160px">
-        <select id="aliasProduct" style="flex:1;min-width:180px">${productOptions('')}</select>
-        <button class="btn small" id="addAlias">Add</button>
+        <input type="text" id="aliasText" dir="auto" placeholder="e.g. laal dabba chai" style="flex:1;min-width:160px">
+        <select id="aliasProduct" dir="ltr" style="flex:1;min-width:180px">${productOptions('')}</select>
+        <button class="btn small" id="addAlias">${t('Add')}</button>
       </div>
       <div class="table-wrap" style="margin-top:10px"><table>
-        <thead><tr><th>Customer kehta hai</th><th>Matlab</th><th>Source</th><th></th></tr></thead>
-        <tbody>${aliases.map(a => `<tr class="${a.addedBy !== 'seed' ? 'alias-new' : ''}"><td><b>${esc(a.text)}</b></td><td>${esc(productById[a.productId]?.name || a.productId)}</td>
-          <td class="small muted">${a.addedBy === 'seed' ? 'seed' : `learned${a.fromOrder ? ' · ' + esc(a.fromOrder) : ''}`}</td>
+        <thead><tr><th>${t('Customer says')}</th><th>${t('Means')}</th><th>${t('Source')}</th><th></th></tr></thead>
+        <tbody>${aliases.map(a => `<tr class="${a.addedBy !== 'seed' ? 'alias-new' : ''}"><td dir="auto"><b>${esc(a.text)}</b></td><td dir="ltr">${esc(productById[a.productId]?.name || a.productId)}</td>
+          <td class="small muted">${a.addedBy === 'seed' ? t('seed') : `${t('learned')}${a.fromOrder ? ' · ' + esc(a.fromOrder) : ''}`}</td>
           <td><button class="btn small ghost" data-del="${esc(a.text)}" aria-label="Delete">×</button></td></tr>`).join('')}</tbody>
       </table></div>
     </div>
-    <h2>Products (${products.length})</h2>
+    <h2>${t('Products')} (${products.length})</h2>
     <div class="card table-wrap"><table>
-      <thead><tr><th>Product</th><th class="num">Price</th><th class="num">Carton</th><th class="num">Stock</th></tr></thead>
-      <tbody>${products.map(p => `<tr><td>${esc(p.name)}<div class="small muted">${esc(p.id)} · ${esc((p.keywords || []).join(', '))}</div></td>
+      <thead><tr><th>${t('Product')}</th><th class="num">${t('Price')}</th><th class="num">${t('Carton')}</th><th class="num">${t('Stock')}</th></tr></thead>
+      <tbody>${products.map(p => `<tr><td dir="ltr">${esc(p.name)}<div class="small muted">${esc(p.id)} · ${esc((p.keywords || []).join(', '))}</div></td>
         <td class="num">${rs(p.price)}<div class="small muted">/${esc(p.unit)}</div></td><td class="num">${p.cartonSize}</td>
-        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.stock}" data-stock-id="${p.id}" aria-label="Stock for ${esc(p.name)}" ${p.stock < p.cartonSize ? 'style="border-color:var(--red)"' : ''}></td></tr>`).join('')}</tbody>
+        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.stock}" data-stock-id="${p.id}" aria-label="Stock ${esc(p.name)}" ${p.stock < p.cartonSize ? 'style="border-color:var(--red)"' : ''}></td></tr>`).join('')}</tbody>
     </table></div>`;
   $('#addAlias').addEventListener('click', async () => {
     const text = $('#aliasText').value.trim(), productId = $('#aliasProduct').value;
-    if (!text || !productId) return toast('Naam aur product dono chahiye');
-    await api('/api/aliases', { method: 'POST', body: { text, productId } }); toast('Nickname saved'); renderCatalog();
+    if (!text || !productId) return toast(t('Name and product are both needed'));
+    await api('/api/aliases', { method: 'POST', body: { text, productId } }); toast(t('Nickname saved')); renderCatalog();
   });
-  $$('[data-del]').forEach(b => b.addEventListener('click', async () => {
-    await api(`/api/aliases/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' }); toast('Nickname removed'); renderCatalog();
-  }));
-  $$('[data-stock-id]').forEach(inp => inp.addEventListener('change', async () => {
-    await api(`/api/products/${inp.dataset.stockId}`, { method: 'PATCH', body: { stock: Number(inp.value) } }); toast('Stock updated');
-  }));
+  $$('[data-del]').forEach(b => b.addEventListener('click', async () => { await api(`/api/aliases/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' }); toast(t('Nickname removed')); renderCatalog(); }));
+  $$('[data-stock-id]').forEach(inp => inp.addEventListener('change', async () => { await api(`/api/products/${inp.dataset.stockId}`, { method: 'PATCH', body: { stock: Number(inp.value) } }); toast(t('Stock updated')); }));
 }
 
 // ---------------- today ----------------
 async function renderToday() {
   const [s, rets, auditRows] = await Promise.all([api('/api/stats'), api('/api/retailers'), api('/api/audit')]);
-  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${t(k)}</div></div>`;
   app.innerHTML = `
-    <h1>Aaj ka hisaab</h1>
-    <p class="sub">Orders, waqt ki bachat aur stock — ek nazar mein.</p>
+    <h1>${t('Today at a glance')}</h1>
+    <p class="sub">${t('Orders, time saved and stock in one view.')}</p>
     <div class="tiles">
       ${tile(s.waiting, 'Orders waiting for you')}
       ${tile(s.waiting ? s.oldestWaitingMin + ' min' : '—', 'Oldest waiting')}
@@ -572,53 +704,55 @@ async function renderToday() {
       ${tile(s.deliveredToday, 'Delivered today')}
       ${tile(s.lowStock.length, 'Low-stock items')}
     </div>
-    ${s.lowStock.length ? `<h2>Stock kam hai</h2><div class="card">${s.lowStock.map(p => `<div class="spread"><span>${esc(p.name)}</span><b class="mono">${p.stock} ${esc(p.unit)}</b></div>`).join('')}</div>` : ''}
-    <h2>Retailers aur baqaya (udhaar)</h2>
-    <div class="card table-wrap"><table><thead><tr><th>Shop</th><th>Route</th><th class="num">Baqaya</th></tr></thead>
-      <tbody>${rets.sort((a, b) => b.udhaarBalance - a.udhaarBalance).map(r => `<tr><td><a href="#/retailer/${encodeURIComponent(r.phone)}">${esc(r.shopName)}</a>${r.isNew ? ' <span class="state needs_review">new</span>' : ''}</td><td>${esc(r.route)}</td><td class="num">${rs(r.udhaarBalance)}</td></tr>`).join('')}</tbody></table></div>
-    <h2>Recent activity</h2>
-    <div class="card"><ul class="timeline">${auditRows.slice(0, 15).map(a => `<li><a href="#/order/${encodeURIComponent(a.orderId)}">${esc(a.orderId)}</a> · <b>${esc(STATE_LABEL[a.state] || a.state)}</b> · ${esc(a.actor)} · ${ago(a.at)}</li>`).join('') || '<li>Nothing yet</li>'}</ul></div>
+    ${s.lowStock.length ? `<h2>${t('Low stock')}</h2><div class="card">${s.lowStock.map(p => `<div class="spread"><span dir="ltr">${esc(p.name)}</span><b class="mono">${p.stock} ${esc(p.unit)}</b></div>`).join('')}</div>` : ''}
+    <h2>${t('Retailers and udhaar')}</h2>
+    <div class="card table-wrap"><table><thead><tr><th>${t('Shop')}</th><th>${t('Route')}</th><th class="num">${t('Balance')}</th></tr></thead>
+      <tbody>${rets.sort((a, b) => b.udhaarBalance - a.udhaarBalance).map(r => `<tr><td><a href="#/retailer/${encodeURIComponent(r.phone)}">${esc(r.shopName)}</a>${r.isNew ? ` <span class="state needs_review">${t('new')}</span>` : ''}</td><td>${esc(r.route)}</td><td class="num">${rs(r.udhaarBalance)}</td></tr>`).join('')}</tbody></table></div>
+    <h2>${t('Recent activity')}</h2>
+    <div class="card"><ul class="timeline">${auditRows.slice(0, 15).map(a => `<li><a href="#/order/${encodeURIComponent(a.orderId)}">${esc(a.orderId)}</a> · <b>${esc(stateLabel(a.state))}</b> · ${esc(a.actor)} · ${ago(a.at)}</li>`).join('') || `<li>${t('Nothing yet')}</li>`}</ul></div>
+    <div class="card small" style="margin-top:12px">${t('Signed in as')} <b>${esc(me?.name || '')}</b> · ${esc(me?.business || '')}</div>
     <div class="row" style="margin-top:12px">
-      ${cfg.pinRequired ? '<button class="btn small no-print" id="logout">Logout</button>' : ''}
-      ${cfg.allowReset ? '<button class="btn danger small no-print" id="reset">Reset demo data</button>' : ''}
+      <button class="btn small no-print" id="logout">${t('Logout')}</button>
+      ${cfg.allowReset ? `<button class="btn danger small no-print" id="reset">${t('Reset data')}</button>` : ''}
     </div>
-    <p class="small muted">AWS region ${esc(cfg.region)} · store ${esc(cfg.store)} · all data synthetic.</p>`;
-  $('#logout')?.addEventListener('click', logout);
+    <p class="small muted" dir="ltr">AWS region ${esc(cfg.region)} · store ${esc(cfg.store)} · synthetic data</p>`;
+  $('#logout').addEventListener('click', logout);
   $('#reset')?.addEventListener('click', async () => {
-    if (!(await confirmDialog('Reset demo data?', '<p>All orders, learned nicknames and stock changes go back to the seed data. This cannot be undone.</p>', 'Reset'))) return;
-    await api('/api/reset', { method: 'POST' }); await loadRefs(); toast('Demo reset'); renderToday();
+    if (!(await confirmDialog(t('Reset this shop’s data?'), `<p>${t('All orders, learned nicknames and stock changes go back to the starting sample data. This cannot be undone.')}</p>`, t('Reset')))) return;
+    await api('/api/reset', { method: 'POST' }); await loadRefs(); toast(t('Data reset')); renderToday();
   });
 }
 
+// ---------------- retailer ----------------
 async function renderRetailer(phone) {
   const d = await api(`/api/retailers/${encodeURIComponent(phone)}`);
   const r = d.retailer;
   app.innerHTML = `
-    <a href="#/today" class="small">← Today</a>
+    <a href="#/today" class="small">${t('← Today')}</a>
     <h1>${esc(r.shopName)}</h1>
-    <p class="sub">${esc(r.phone)} · Baqaya ${rs(r.udhaarBalance)}</p>
+    <p class="sub"><span dir="ltr">${esc(r.phone)}</span> · ${t('Balance')} ${rs(r.udhaarBalance)}</p>
     <div class="card">
-      <label class="field">Shop name</label><input type="text" id="rName" value="${esc(r.shopName)}">
-      <label class="field">Owner</label><input type="text" id="rOwner" value="${esc(r.owner)}">
-      <label class="field">Route</label><input type="text" id="rRoute" value="${esc(r.route)}" list="routes">
+      <label class="field">${t('Shop name')}</label><input type="text" id="rName" value="${esc(r.shopName)}">
+      <label class="field">${t('Owner')}</label><input type="text" id="rOwner" value="${esc(r.owner)}">
+      <label class="field">${t('Route')}</label><input type="text" id="rRoute" value="${esc(r.route)}" list="routes">
       <datalist id="routes"><option>Route A</option><option>Route B</option><option>Route C</option></datalist>
-      <button class="btn primary small" id="saveR" style="margin-top:10px">Save</button>
+      <button class="btn primary small" id="saveR" style="margin-top:10px">${t('Save')}</button>
     </div>
-    <div class="row"><button class="btn small" id="payR">Payment record karein</button></div>
-    ${d.payments?.length ? `<h2>Payments</h2><div class="card table-wrap"><table><thead><tr><th>Date</th><th>Tareeqa</th><th class="num">Raqam</th><th class="num">Baqaya</th></tr></thead>
+    <div class="row"><button class="btn small" id="payR">${t('Record payment')}</button></div>
+    ${d.payments?.length ? `<h2>${t('Payments')}</h2><div class="card table-wrap"><table><thead><tr><th>${t('Date')}</th><th>${t('Method')}</th><th class="num">${t('Amount')}</th><th class="num">${t('Balance')}</th></tr></thead>
       <tbody>${d.payments.map(p => `<tr><td>${new Date(p.at).toLocaleDateString()}</td><td>${esc(p.method)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</td><td class="num">${rs(p.amount)}</td><td class="num">${rs(p.balanceAfter)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <h2>Orders (${d.orders.length})</h2>
-    ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} items${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || '<p class="muted">No orders yet.</p>'}
-    <h2>WhatsApp messages</h2>
-    <div class="wa">${d.messages.map(m => `<div class="wa-bubble" style="${m.direction === 'in' ? 'margin-left:0;margin-right:auto;background:#fff' : ''};margin-bottom:8px">${esc(m.body || (m.media ? '🎙 voice note' : ''))}<div class="small muted">${ago(m.at)}${m.simulated ? ' · simulated' : ''}</div></div>`).join('') || '<p class="small muted">No messages.</p>'}</div>`;
+    <h2>${t('Orders')} (${d.orders.length})</h2>
+    ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} ${t('items')}${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || `<p class="muted">${t('No orders yet.')}</p>`}
+    <h2>${t('WhatsApp messages')}</h2>
+    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? '🎙 ' + t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.simulated ? ' · ' + t('simulated') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
   $('#payR').addEventListener('click', async () => { if (await paymentDialog(r.phone, r.shopName, r.udhaarBalance)) renderRetailer(phone); });
   $('#saveR').addEventListener('click', async () => {
     await api(`/api/retailers/${encodeURIComponent(phone)}`, { method: 'PATCH', body: { shopName: $('#rName').value, owner: $('#rOwner').value, route: $('#rRoute').value } });
-    toast('Saved'); renderRetailer(phone);
+    toast(t('Saved')); renderRetailer(phone);
   });
 }
 
-// ---------------- reminders: reorder nudges & udhaar ----------------
+// ---------------- reminders ----------------
 async function updateGrowthBadge() {
   try {
     const g = await api('/api/growth');
@@ -627,179 +761,82 @@ async function updateGrowthBadge() {
     return g;
   } catch { return null; }
 }
-
 async function editAndSend(type, item) {
   const viaWa = cfg.twilio;
-  const ok = await confirmDialog(type === 'reorder' ? 'Dobara order ka paigham' : 'Baqaya yaad-dahani',
-    `<p class="small">${viaWa ? 'WhatsApp par' : 'Simulated (Twilio off):'} <b>${esc(item.shopName)}</b> (${esc(item.phone)}) ko jaye ga. Message theek kar sakte hain.</p>
-     <textarea id="remBody" style="min-height:220px">${esc(item.body)}</textarea>`, viaWa ? 'Approve & send' : 'Approve');
+  const ok = await confirmDialog(t(type === 'reorder' ? 'Reorder message' : 'Balance reminder'),
+    `<p class="small">${t('This goes to')} <b>${esc(item.shopName)}</b> (<span dir="ltr">${esc(item.phone)}</span>) — ${t(viaWa ? 'via WhatsApp' : 'simulated (not sent)')}. ${t('You can edit the message.')}</p>
+     <textarea id="remBody" dir="ltr" style="min-height:220px">${esc(item.body)}</textarea>`, t(viaWa ? 'Approve & send' : 'Approve'));
   if (!ok) return false;
   try {
     const r = await api('/api/reminders/send', { method: 'POST', body: { type, phone: item.phone, body: $('#remBody').value } });
-    toast(r.simulated ? 'Approved · simulated send (Twilio off)' : 'Sent on WhatsApp ✓');
+    toast(t(r.simulated ? 'Approved · simulated send (Twilio off)' : 'Sent on WhatsApp ✓'));
     updateGrowthBadge();
     return true;
   } catch (e) { toast(e.message, 4000); return false; }
 }
-
 async function paymentDialog(phone, shopName, balance) {
-  const ok = await confirmDialog(`Payment — ${shopName}`,
-    `<p class="small">Abhi baqaya: <b>${rs(balance)}</b></p>
-     <label class="field" for="payAmt">Raqam (Rs)</label><input type="number" id="payAmt" min="1" inputmode="numeric" value="${Math.max(0, Math.round(balance))}">
-     <label class="field" for="payMethod">Tareeqa</label>
-     <select id="payMethod"><option value="cash">Naqad (cash)</option><option value="jazzcash">JazzCash</option><option value="easypaisa">Easypaisa</option><option value="bank">Bank / Raast</option></select>
-     <label class="field" for="payNote">Note (optional)</label><input type="text" id="payNote" placeholder="e.g. TID ya rider ka naam">`, 'Record payment');
+  const ok = await confirmDialog(`${t('Payment')} — ${shopName}`,
+    `<p class="small">${t('Current balance')}: <b>${rs(balance)}</b></p>
+     <label class="field" for="payAmt">${t('Amount (Rs)')}</label><input type="number" id="payAmt" min="1" inputmode="numeric" value="${Math.max(0, Math.round(balance))}">
+     <label class="field" for="payMethod">${t('Method')}</label>
+     <select id="payMethod"><option value="cash">${t('Cash')}</option><option value="jazzcash">JazzCash</option><option value="easypaisa">Easypaisa</option><option value="bank">Bank / Raast</option></select>
+     <label class="field" for="payNote">${t('Note (optional)')}</label><input type="text" id="payNote">`, t('Record payment'));
   if (!ok) return false;
   try {
     const r = await api(`/api/retailers/${encodeURIComponent(phone)}/payment`, { method: 'POST', body: { amount: Number($('#payAmt').value), method: $('#payMethod').value, note: $('#payNote').value } });
-    toast(`Payment saved · naya baqaya ${rs(r.retailer.udhaarBalance)}`);
+    toast(`${t('Payment saved · new balance')} ${rs(r.retailer.udhaarBalance)}`);
     return true;
   } catch (e) { toast(e.message, 4000); return false; }
 }
-
 async function renderGrowth() {
   const g = await updateGrowthBadge() || await api('/api/growth');
-  const dueR = g.reorders.filter(x => !x.contactedRecently), dueU = g.udhaar.filter(x => !x.contactedRecently);
-  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`;
-  const unitW = u => ({ carton: 'peti', darjan: 'darjan', dabba: 'dabba', kg: 'kg', litre: 'litre' }[u] || 'adad');
+  const dueR = g.reorders.filter(x => !x.contactedRecently);
+  const tile = (v, k) => `<div class="tile"><div class="v">${v}</div><div class="k">${t(k)}</div></div>`;
+  const unitW = u => ({ carton: 'peti', darjan: 'darjan', dabba: 'dabba', kg: 'kg', litre: 'litre' }[u] || 'pc');
   app.innerHTML = `
-    <h1>Reminders</h1>
-    <p class="sub">Har dukaan ke apne order ke hisaab se: kis ka dobara order ka waqt hai, aur kis ka baqaya. Har message aap dekh kar approve karte hain.</p>
+    <h1>${t('Reminders')}</h1>
+    <p class="sub">${t('Based on each shop’s own ordering: who is due to reorder and who owes money. You review and approve every message.')}</p>
     <div class="tiles">
       ${tile(dueR.length, 'Shops due to reorder')}
       ${tile(rs(g.dueValue), 'Expected value of those orders')}
       ${tile(rs(g.udhaarTotal), 'Udhaar to collect (7+ days)')}
     </div>
-
-    <h2>Dobara order ka waqt (${g.reorders.length})</h2>
+    <h2>${t('Time to reorder')} (${g.reorders.length})</h2>
     ${g.reorders.length ? g.reorders.map((x, i) => `
       <div class="card">
-        <div class="spread"><div><b>${esc(x.shopName)}</b><div class="small muted">${esc(x.route)} · har ~${x.intervalDays} din · aakhri order ${Math.floor(x.daysSince)} din pehle${x.overdueDays > 0 ? ` · <b style="color:var(--amber)">${Math.ceil(x.overdueDays)} din late</b>` : ''}</div></div>
-          ${x.contactedRecently ? '<span class="state approved">Bheja ja chuka</span>' : '<span class="state needs_review">Due</span>'}</div>
-        <ul class="small" style="margin:8px 0 8px 18px;padding:0">${x.items.map(it => `<li>${esc(it.qty)} ${unitW(it.unit)} ${esc(it.name)} <span class="muted">· ${it.timesOrdered}/${x.pastOrders} orders${it.stock < it.qtyBase ? ' · <b style="color:var(--red)">stock kam</b>' : ''}</span></li>`).join('')}</ul>
-        <div class="spread"><span class="small muted">Andaazan <b>${rs(x.estTotal)}</b> · ${x.pastOrders} pichle orders</span>
-          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-reorder="${i}">${x.contactedRecently ? 'Dobara bhejein' : 'Message dekhein'}</button></div>
-      </div>`).join('') : '<div class="empty card">Abhi kisi dukaan ka reorder due nahi.</div>'}
-
-    <h2>Baqaya wasooli (${g.udhaar.length})</h2>
+        <div class="spread"><div><b>${esc(x.shopName)}</b><div class="small muted">${esc(x.route)} · ${t('every ~{d} days', { d: x.intervalDays })} · ${t('last order {d} days ago', { d: Math.floor(x.daysSince) })}${x.overdueDays > 0 ? ` · <b style="color:var(--amber)">${t('{d} days late', { d: Math.ceil(x.overdueDays) })}</b>` : ''}</div></div>
+          ${x.contactedRecently ? `<span class="state approved">${t('Sent')}</span>` : `<span class="state needs_review">${t('Due')}</span>`}</div>
+        <ul class="small" dir="ltr" style="margin:8px 0;padding-inline-start:18px">${x.items.map(it => `<li>${esc(it.qty)} ${unitW(it.unit)} ${esc(it.name)} <span class="muted">· ${it.timesOrdered}/${x.pastOrders}${it.stock < it.qtyBase ? ` · <b style="color:var(--red)">${t('low stock')}</b>` : ''}</span></li>`).join('')}</ul>
+        <div class="spread"><span class="small muted">${t('Estimated')} <b>${rs(x.estTotal)}</b> · ${x.pastOrders} ${t('past orders')}</span>
+          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-reorder="${i}">${t(x.contactedRecently ? 'Send again' : 'See message')}</button></div>
+      </div>`).join('') : `<div class="empty card">${t('No shop is due to reorder right now.')}</div>`}
+    <h2>${t('Udhaar collection')} (${g.udhaar.length})</h2>
     ${g.udhaar.length ? g.udhaar.map((x, i) => `
       <div class="card">
-        <div class="spread"><div><a href="#/retailer/${encodeURIComponent(x.phone)}"><b>${esc(x.shopName)}</b></a><div class="small muted">${esc(x.route)} · ${x.daysSincePayment != null ? `aakhri payment ${x.daysSincePayment} din pehle` : 'koi payment record nahi'}</div></div>
+        <div class="spread"><div><a href="#/retailer/${encodeURIComponent(x.phone)}"><b>${esc(x.shopName)}</b></a><div class="small muted">${esc(x.route)} · ${x.daysSincePayment != null ? t('last payment {d} days ago', { d: x.daysSincePayment }) : t('no payment recorded')}</div></div>
           <div class="total" style="font-size:18px">${rs(x.balance)}</div></div>
         <div class="row" style="margin-top:10px;justify-content:flex-end">
-          <button class="btn small" data-pay="${i}">Payment record</button>
-          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-udhaar="${i}">${x.contactedRecently ? 'Dobara yaad dilayein' : 'Yaad dilayein'}</button>
+          <button class="btn small" data-pay="${i}">${t('Record payment')}</button>
+          <button class="btn small ${x.contactedRecently ? '' : 'primary'}" data-udhaar="${i}">${t(x.contactedRecently ? 'Remind again' : 'Remind')}</button>
         </div>
-      </div>`).join('') : '<div class="empty card">Koi purana baqaya nahi.</div>'}
-
-    ${g.sent.length ? `<h2>Bheje gaye</h2><div class="card"><ul class="timeline">${g.sent.map(n => `<li><b>${esc(n.shopName)}</b> · ${n.type === 'reorder' ? 'reorder' : 'baqaya'} · ${ago(n.at)}${n.simulated ? ' · simulated' : ''} · by ${esc(n.approvedBy)}</li>`).join('')}</ul></div>` : ''}
-    <p class="small muted">Reorder timing comes from each shop's past orders (synthetic 5-week history). A shop is not suggested again for 3 days after a message.</p>`;
+      </div>`).join('') : `<div class="empty card">${t('No old balances.')}</div>`}
+    ${g.sent.length ? `<h2>${t('Sent recently')}</h2><div class="card"><ul class="timeline">${g.sent.map(n => `<li><b>${esc(n.shopName)}</b> · ${t(n.type === 'reorder' ? 'reorder' : 'balance')} · ${ago(n.at)}${n.simulated ? ' · ' + t('simulated') : ''}</li>`).join('')}</ul></div>` : ''}
+    <p class="small muted">${t('Reorder timing comes from each shop’s past orders. A shop is not suggested again for 3 days after a message.')}</p>`;
   $$('[data-reorder]').forEach(b => b.addEventListener('click', async () => { if (await editAndSend('reorder', g.reorders[b.dataset.reorder])) renderGrowth(); }));
   $$('[data-udhaar]').forEach(b => b.addEventListener('click', async () => { if (await editAndSend('udhaar', g.udhaar[b.dataset.udhaar])) renderGrowth(); }));
   $$('[data-pay]').forEach(b => b.addEventListener('click', async () => { const x = g.udhaar[b.dataset.pay]; if (await paymentDialog(x.phone, x.shopName, x.balance)) renderGrowth(); }));
 }
 
-// ---------------- public home & login ----------------
-async function renderHome() {
-  const live = cfg.runtime === 'lambda';
-  app.innerHTML = `
-  <section class="hero">
-    <div class="hero-text">
-      <span class="pill">AWSome Build Hackathon 1.0 · Karobar, Redefined</span>
-      <h1 class="hero-title">Customer waise hi voice note bhejein.<br><span>Order khud ban jaye ga.</span></h1>
-      <p class="hero-sub">Awaaz Order turns the Urdu and Punjabi WhatsApp voice notes that kiryana shops send their wholesaler into checked, priced orders. The owner approves each one with a single tap.</p>
-      <div class="row">
-        <a class="btn primary" href="#/login">Owner login →</a>
-        <a class="btn" href="#how">Kaise kaam karta hai</a>
-      </div>
-      <p class="small muted" style="margin-top:12px">For small wholesalers serving 50–300 kiryana shops. Retailers install nothing.</p>
-    </div>
-    <div class="hero-demo" aria-hidden="true">
-      <div class="wa"><div class="wa-head">Shabbir General Store · voice note 0:24</div>
-        <div class="wa-bubble" style="margin-left:0;margin-right:auto;background:#fff">🎙 “Haji sahib, do peti Tapal Danedar, aik carton Surf bara, teen darjan Lifebuoy…”</div></div>
-      <div class="demo-arrow">↓ Awaaz Order</div>
-      <div class="card" style="margin:0">
-        <div class="demo-line g"><span>Tapal Danedar 950g</span><b>2 peti · 24 pack</b></div>
-        <div class="demo-line g"><span>Surf Excel 1kg</span><b>1 peti · 12 pack</b></div>
-        <div class="demo-line y"><span>Lifebuoy Soap 98g</span><b>3 darjan · 36 pc</b></div>
-        <div class="spread" style="margin-top:10px"><span class="muted small">Kul</span><b>Rs 52,380</b></div>
-        <div class="btn primary block" style="margin-top:10px;pointer-events:none">Approve &amp; send ✓</div>
-      </div>
-    </div>
-  </section>
-
-  <section id="how">
-    <h2 class="sec-title">Kaise kaam karta hai</h2>
-    <div class="steps">
-      <div class="step"><b>1</b><h3>Voice note aata hai</h3><p>The shop sends its usual WhatsApp voice note, with no app to install. The audio is stored on Amazon S3 as proof.</p></div>
-      <div class="step"><b>2</b><h3>Order ban jata hai</h3><p>Speech becomes text, then Amazon Bedrock matches it to <i>your</i> catalog. Peti, darjan, dabba and “paanch kilo” are converted, priced and checked against stock.</p></div>
-      <div class="step"><b>3</b><h3>Aap approve karte hain</h3><p>Lines are green when sure and yellow to check. You see the exact Roman Urdu message before it is sent, and nothing goes out without your tap.</p></div>
-    </div>
-  </section>
-
-  <section>
-    <h2 class="sec-title">Kya kya milta hai</h2>
-    <div class="features">
-      <div class="feature"><span>🎙</span><h3>Voice note → order</h3><p>Urdu, Punjabi, Roman Urdu and bazaar slang such as “Surf bara” and “laal wali chai”.</p></div>
-      <div class="feature"><span>🧠</span><h3>Yaad rakhta hai</h3><p>Every correction teaches it a shop's own nicknames for products.</p></div>
-      <div class="feature"><span>✅</span><h3>Owner approval</h3><p>No message, reminder or stock change happens without your approval, and every step is logged.</p></div>
-      <div class="feature"><span>🔁</span><h3>Reorder reminders</h3><p>Learns each shop's rhythm: “har 8 din, aakhri order 11 din pehle”.</p></div>
-      <div class="feature"><span>💰</span><h3>Udhaar wasooli</h3><p>Balances, polite reminders, and payments by cash, JazzCash or Easypaisa.</p></div>
-      <div class="feature"><span>📦</span><h3>Pick list &amp; challan</h3><p>One pick list per route for the godown, and a printable challan per shop.</p></div>
-    </div>
-  </section>
-
-  <section class="aws-strip">
-    <b>${live ? 'Live on AWS' : 'Built on AWS'}</b>
-    <span>AWS Lambda</span><span>Amazon Bedrock</span><span>DynamoDB</span><span>Amazon S3</span><span>CloudFormation</span><span>IAM</span>
-  </section>
-  <p class="small muted" style="text-align:center;margin:18px 0 8px">All shops, prices and orders in this demo are SYNTHETIC. · <a href="https://github.com/Saadia-Asghar/awaazorder" target="_blank" rel="noopener">GitHub</a></p>
-  <div style="text-align:center;margin-bottom:24px"><a class="btn primary" href="#/login">Owner login →</a></div>`;
-}
-
-async function renderLogin() {
-  if (!cfg.pinRequired) { await enterApp(); location.hash = '#/inbox'; return; }
-  if (getPin()) { location.hash = '#/inbox'; return; }
-  app.innerHTML = `
-  <div class="login-wrap">
-    <form class="card login-card" id="loginForm" autocomplete="on">
-      <div class="login-logo"><svg viewBox="0 0 32 32"><path d="M7 13v6M11.5 10v12M16 7v18M20.5 11v10M25 14v4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></div>
-      <h1 style="text-align:center;margin:6px 0 2px">Owner login</h1>
-      <p class="sub" style="text-align:center">${esc(cfg.business?.name || 'Awaaz Order')}</p>
-      <input type="text" name="username" value="owner" autocomplete="username" hidden>
-      <label class="field" for="pinField">PIN</label>
-      <input type="password" id="pinField" name="password" inputmode="numeric" autocomplete="current-password" placeholder="••••••" required minlength="4" style="font-size:22px;letter-spacing:6px;text-align:center">
-      <p class="small" id="loginErr" style="color:var(--red);min-height:18px;margin:8px 0 0"></p>
-      <button class="btn primary block" id="loginBtn" type="submit" style="margin-top:8px">Login</button>
-      <p class="small muted" style="text-align:center;margin:14px 0 0"><a href="#/home">← Home</a></p>
-    </form>
-  </div>`;
-  $('#pinField').focus();
-  $('#loginForm').addEventListener('submit', async e => {
-    e.preventDefault();
-    const pin = $('#pinField').value.trim();
-    $('#loginBtn').disabled = true; $('#loginErr').textContent = '';
-    const res = await fetch('/api/stats', { headers: { 'X-Owner-Pin': pin } }).catch(() => null);
-    if (res && res.ok) { setPin(pin); await enterApp(); location.hash = '#/inbox'; }
-    else { $('#loginErr').textContent = res && res.status === 401 ? 'PIN galat hai. Dobara koshish karein.' : 'Server se rabta nahi ho saka.'; $('#loginBtn').disabled = false; $('#pinField').select(); }
-  });
-}
-
 // ---------------- boot ----------------
-let badgeTimers = [];
-async function enterApp() {
-  await loadRefs();
-  loggedIn = true;
-  badgeTimers.forEach(clearInterval);
-  updateBadge(); updateGrowthBadge();
-  badgeTimers = [setInterval(updateBadge, 5000), setInterval(updateGrowthBadge, 30000)];
-}
-function logout() {
-  setPin(''); loggedIn = false; badgeTimers.forEach(clearInterval); badgeTimers = [];
-  location.hash = '#/home';
-}
+$('#brandLogo').innerHTML = LOGO(34);
+$('#langBtn').addEventListener('click', () => { setLang(lang === 'ur' ? 'en' : 'ur'); route(); });
+$('#demoBar button').addEventListener('click', () => { logout(); location.hash = '#/auth/signup'; });
 (async () => {
-  try { cfg = await api('/api/config'); $('#bizName').textContent = cfg.business?.name || ''; }
-  catch (e) { app.innerHTML = `<div class="banner err">Server not reachable: ${esc(e.message)}</div>`; return; }
+  if (lang) applyLang();
+  const splash = showSplash();
+  try { cfg = await api('/api/config'); }
+  catch (e) { await splash; app.innerHTML = `<div class="banner err">Server not reachable: ${esc(e.message)}</div>`; return; }
+  await splash;
+  applyLang();
   route();
 })();

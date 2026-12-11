@@ -179,7 +179,7 @@ function unitWord(l) {
 const qtyText = q => (Number.isInteger(q) ? String(q) : String(q).replace(/\.0+$/, ''));
 
 export async function buildMessage(order, lines, retailer) {
-  const business = (await import('./store.js')).loadSeed().business;
+  const bizName = await (await import('./auth.js')).businessName();
   const total = lines.reduce((s, l) => s + l.lineTotal, 0);
   const name = retailer?.owner ? `${retailer.owner} bhai` : 'bhai';
   const rows = lines.map(l => `• ${qtyText(l.qty)} ${unitWord(l)} ${l.productName} — ${rs(l.lineTotal)}`);
@@ -194,7 +194,7 @@ export async function buildMessage(order, lines, retailer) {
   ];
   if (order.notes) parts.push(`Note: ${order.notes}`);
   if (retailer && retailer.udhaarBalance) parts.push(`Pichla baqaya: ${rs(retailer.udhaarBalance)}`);
-  parts.push('', `Shukriya — ${business.name.replace(' (SYNTHETIC)', '')}`, '(Demo: synthetic data)');
+  parts.push('', `Shukriya — ${bizName}`, '(Demo: synthetic data)');
   return { body: parts.join('\n'), total };
 }
 

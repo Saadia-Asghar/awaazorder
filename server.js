@@ -3,7 +3,8 @@ import multer from 'multer';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config, twilioEnabled, s3Enabled } from './src/config.js';
-import { store, loadSeed } from './src/store.js';
+import { store, loadSeed, tenantCtx, withTenant, DEMO_TENANT } from './src/store.js';
+import { signup, signin, demoSession, verifyToken, businessName } from './src/auth.js';
 import { createOrder, processOrder, preview, approve, setStatus, stats, pickList, findOrCreateRetailer, audit } from './src/orders.js';
 import { readAudio } from './src/transcribe.js';
 import { downloadMedia, validSignature, twiml } from './src/twilio.js';
@@ -18,17 +19,14 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Owner PIN: when OWNER_PIN is set, every dashboard API call needs it. The Twilio webhook stays open (it has its own signature check).
-import crypto from 'node:crypto';
-const pinOk = given => {
-  if (!config.ownerPin) return true;
-  const a = Buffer.from(String(given || '')), b = Buffer.from(config.ownerPin);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-};
-app.use('/api', (req, res, next) => {
-  if (req.path === '/config') return next();
-  if (pinOk(req.get('X-Owner-Pin') || req.query.pin)) return next();
-  res.status(401).json({ error: 'Owner PIN required', pinRequired: true });
+// Accounts: every /api call (except config + auth) needs a signed session token; it selects that account's data.
+const tokenFrom = req => (req.get('Authorization') || '').replace(/^Bearer\s+/i, '') || req.query.t || '';
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/config' || req.path.startsWith('/auth/')) return next();
+  const s = await verifyToken(tokenFrom(req)).catch(() => null);
+  if (!s) return res.status(401).json({ error: 'Please sign in', authRequired: true });
+  req.session = s;
+  tenantCtx.run({ tenant: s.t }, () => next());
 });
 
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(err => {
@@ -51,10 +49,16 @@ app.get('/api/config', wrap(async (req, res) => {
     region: config.region,
     runtime: config.isLambda ? 'lambda' : 'server',
     allowReset: config.allowReset,
-    pinRequired: Boolean(config.ownerPin),
+    authRequired: true,
     synthetic: true
   });
 }));
+// ---------- auth ----------
+app.post('/api/auth/signup', wrap(async (req, res) => res.json(await signup(req.body || {}))));
+app.post('/api/auth/signin', wrap(async (req, res) => res.json(await signin(req.body || {}, req.ip))));
+app.post('/api/auth/demo', wrap(async (req, res) => res.json(await demoSession())));
+app.get('/api/me', wrap(async (req, res) => res.json({ name: req.session.n, login: req.session.a, business: await businessName(), demo: req.session.t === DEMO_TENANT })));
+
 app.get('/api/products', wrap(async (req, res) => res.json((await store.all('products')).sort((a, b) => a.name.localeCompare(b.name)))));
 app.patch('/api/products/:id', wrap(async (req, res) => {
   const p = await store.get('products', req.params.id);
@@ -140,14 +144,16 @@ app.get('/api/picklist', wrap(async (req, res) => res.json(await pickList(req.qu
 app.get('/api/audit', wrap(async (req, res) => res.json((await store.all('audit')).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 200))));
 app.post('/api/reset', wrap(async (req, res) => {
   if (!config.allowReset) return res.status(403).json({ error: 'Reset disabled' });
-  await store.reset();
+  const demo = req.session.t === DEMO_TENANT;
+  await store.reset({ history: demo });
+  if (!demo) await store.put('profile', { id: 'business', name: req.session.b, owner: req.session.n, createdAt: new Date().toISOString() });
   res.json({ ok: true });
 }));
 
 // ---------- Twilio WhatsApp webhook ----------
 const CHANGE_WORDS = /\b(cancel|cancle|kansal|nahi chahiye|nahin chahiye|nai chahiye|mat bhejo|mat bhejna|ruk jao|ruko|band karo|change|tabdeeli|badal)\b/i;
 const ACK_WORDS = /^(ok|okay|theek|thik|theek hai|thik hai|haan|han|ji|jee|shukriya|thanks|thank you|jazakallah|done|👍)[\s.!]*$/i;
-app.post('/webhooks/whatsapp', wrap(async (req, res) => {
+app.post('/webhooks/whatsapp', (req, res, next) => withTenant(process.env.WEBHOOK_TENANT || DEMO_TENANT, () => next()), wrap(async (req, res) => {
   if (!validSignature(req)) return res.status(403).send('Bad signature');
   const numMedia = Number(req.body.NumMedia || 0);
   const body = String(req.body.Body || '').trim();

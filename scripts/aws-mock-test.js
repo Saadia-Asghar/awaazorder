@@ -13,7 +13,7 @@ const { mockClient } = await import('aws-sdk-client-mock');
 const { S3Client, PutObjectCommand, GetObjectCommand } = await import('@aws-sdk/client-s3');
 const { TranscribeClient, StartTranscriptionJobCommand, GetTranscriptionJobCommand } = await import('@aws-sdk/client-transcribe');
 const { BedrockRuntimeClient, ConverseCommand } = await import('@aws-sdk/client-bedrock-runtime');
-const { DynamoDBDocumentClient, PutCommand, GetCommand, QueryCommand, DeleteCommand } = await import('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, PutCommand, GetCommand, QueryCommand, DeleteCommand, BatchWriteCommand } = await import('@aws-sdk/lib-dynamodb');
 
 let fails = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${msg}`); if (!ok) fails++; };
@@ -24,6 +24,7 @@ const ddb = mockClient(DynamoDBDocumentClient);
 ddb.on(PutCommand).callsFake(i => { table.set(`${i.Item.pk}|${i.Item.sk}`, structuredClone(i.Item)); return {}; });
 ddb.on(GetCommand).callsFake(i => ({ Item: structuredClone(table.get(`${i.Key.pk}|${i.Key.sk}`)) }));
 ddb.on(DeleteCommand).callsFake(i => { table.delete(`${i.Key.pk}|${i.Key.sk}`); return {}; });
+ddb.on(BatchWriteCommand).callsFake(i => { for (const r of Object.values(i.RequestItems)[0]) { if (r.PutRequest) { const it = r.PutRequest.Item; table.set(`${it.pk}|${it.sk}`, structuredClone(it)); } else { const k = r.DeleteRequest.Key; table.delete(`${k.pk}|${k.sk}`); } } return {}; });
 ddb.on(QueryCommand).callsFake(i => ({ Items: [...table.values()].filter(x => x.pk === i.ExpressionAttributeValues[':pk']).map(x => structuredClone(x)) }));
 
 // ---- fake S3 ----

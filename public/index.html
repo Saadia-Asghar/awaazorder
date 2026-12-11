@@ -4,30 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b5d3b">
-  <title>Awaaz Order</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b5d3b'/%3E%3Cpath d='M9 13v6M13 10v12M17 8v16M21 11v10M25 14v4' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <meta name="description" content="Awaaz Order turns kiryana shops' WhatsApp voice notes into checked, priced orders the wholesaler approves in one tap.">
+  <title>Awaaz Order · آواز آرڈر</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;600;700&display=swap">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <div id="splash" class="splash" hidden></div>
   <header class="topbar">
     <a class="brand" href="#/home">
-      <span class="logo" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M7 13v6M11.5 10v12M16 7v18M20.5 11v10M25 14v4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span>
-      <span><strong>Awaaz Order</strong><small id="bizName">…</small></span>
+      <span id="brandLogo" class="brand-logo" aria-hidden="true"></span>
+      <span><strong>Awaaz Order <span class="brand-ur">آواز آرڈر</span></strong><small id="bizName"></small></span>
     </a>
-    <div class="modes" id="modes"></div>
-    <a class="btn small public-only" href="#/login" style="background:#fff;color:var(--green);border-color:#fff">Owner login</a>
+    <div class="top-actions">
+      <div class="modes" id="modes"></div>
+      <button class="btn small lang-toggle" id="langBtn" type="button">اردو</button>
+      <a class="btn small public-only login-link" href="#/auth/signin" data-t="Sign in">Sign in</a>
+    </div>
   </header>
-  <div class="synthetic-banner">SYNTHETIC DATA — all shops, phone numbers, prices and stock are made up for this demo.</div>
+  <div class="synthetic-banner" data-t="SYNTHETIC DATA: all shops, phone numbers, prices and stock are made up for this demo.">SYNTHETIC DATA: all shops, phone numbers, prices and stock are made up for this demo.</div>
+  <div class="demo-bar" id="demoBar" hidden><span data-t="You are in the shared demo shop with sample (synthetic) data.">You are in the shared demo shop with sample (synthetic) data.</span> <button class="btn small" type="button" data-t="Create your own shop →">Create your own shop →</button></div>
 
   <main id="app" class="container" aria-live="polite"></main>
 
   <nav class="tabbar" id="tabbar">
-    <a href="#/inbox" data-tab="inbox"><svg viewBox="0 0 24 24"><path d="M4 13h4l2 3h4l2-3h4M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Inbox</span><b class="badge" id="waitBadge" hidden></b></a>
-    <a href="#/new" data-tab="new"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Naya order</span></a>
-    <a href="#/picklist" data-tab="picklist"><svg viewBox="0 0 24 24"><path d="M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01"/></svg><span>Pick list</span></a>
-    <a href="#/growth" data-tab="growth"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg><span>Reminders</span><b class="badge" id="growBadge" hidden></b></a>
-    <a href="#/catalog" data-tab="catalog"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg><span>Catalog</span></a>
-    <a href="#/today" data-tab="today"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Today</span></a>
+    <a href="#/inbox" data-tab="inbox"><svg viewBox="0 0 24 24"><path d="M4 13h4l2 3h4l2-3h4M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span data-t="Inbox">Inbox</span><b class="badge" id="waitBadge" hidden></b></a>
+    <a href="#/new" data-tab="new"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span data-t="New order">New order</span></a>
+    <a href="#/picklist" data-tab="picklist"><svg viewBox="0 0 24 24"><path d="M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01"/></svg><span data-t="Pick list">Pick list</span></a>
+    <a href="#/growth" data-tab="growth"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg><span data-t="Reminders">Reminders</span><b class="badge" id="growBadge" hidden></b></a>
+    <a href="#/catalog" data-tab="catalog"><svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg><span data-t="Catalog">Catalog</span></a>
+    <a href="#/today" data-tab="today"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span data-t="Today">Today</span></a>
   </nav>
 
   <dialog id="confirmDialog">
@@ -35,7 +43,7 @@
       <h3 id="dlgTitle">Confirm</h3>
       <div id="dlgBody"></div>
       <div class="dialog-actions">
-        <button value="cancel" class="btn ghost">Wapas (Cancel)</button>
+        <button value="cancel" class="btn ghost" id="dlgCancel">Cancel</button>
         <button value="ok" class="btn primary" id="dlgOk">OK</button>
       </div>
     </form>

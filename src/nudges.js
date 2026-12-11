@@ -8,7 +8,7 @@ const rs = n => 'Rs ' + Math.round(n).toLocaleString('en-US');
 const DONE = ['approved', 'confirmed', 'packed', 'delivered'];
 const OPEN = ['received', 'transcribing', 'parsed', 'needs_review', 'approved', 'confirmed', 'packed'];
 const COOLDOWN_DAYS = 3;
-const bizName = () => loadSeed().business.name.replace(' (SYNTHETIC)', '');
+import { businessName } from './auth.js';
 const unitWord = u => ({ carton: 'peti', darjan: 'darjan', dabba: 'dabba', kg: 'kg', litre: 'litre' }[u] || 'adad');
 
 async function recentlyContacted(type) {
@@ -17,6 +17,7 @@ async function recentlyContacted(type) {
 }
 
 export async function reorderNudges(nowMs = Date.now()) {
+  const biz = await businessName();
   const [orders, retailers, products] = await Promise.all([store.all('orders'), store.all('retailers'), store.all('products')]);
   const byId = Object.fromEntries(products.map(p => [p.id, p]));
   const contacted = await recentlyContacted('reorder');
@@ -56,7 +57,7 @@ export async function reorderNudges(nowMs = Date.now()) {
       '',
       `Andaazan: ${rs(estTotal)}`,
       'Haan ya tabdeeli ke liye voice note bhej dein.',
-      `— ${bizName()}`,
+      `— ${biz}`,
       '(Demo: synthetic data)'
     ].join('\n');
     out.push({
@@ -69,6 +70,7 @@ export async function reorderNudges(nowMs = Date.now()) {
 }
 
 export async function udhaarReminders(nowMs = Date.now(), minBalance = 5000, minDays = 7) {
+  const biz = await businessName();
   const retailers = await store.all('retailers');
   const contacted = await recentlyContacted('udhaar');
   return retailers
@@ -81,7 +83,7 @@ export async function udhaarReminders(nowMs = Date.now(), minBalance = 5000, min
         `Aap ke khaate mein ${rs(r.udhaarBalance)} baqaya hai${days != null ? ` (aakhri payment ${days} din pehle)` : ''}.`,
         'Jab mumkin ho, naqad, JazzCash, Easypaisa ya bank transfer se ada kar dein.',
         'Koi farq ho to bata dein, hum hisaab check kar lein ge.',
-        `Shukriya — ${bizName()}`,
+        `Shukriya — ${biz}`,
         '(Demo: synthetic data)'
       ].join('\n');
       return { type: 'udhaar', phone: r.phone, shopName: r.shopName, route: r.route, balance: r.udhaarBalance, daysSincePayment: days, body, contactedRecently: contacted.has(r.phone) };

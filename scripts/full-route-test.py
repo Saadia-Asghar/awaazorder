@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Exercises EVERY route of a running Awaaz Order (local or deployed). Standard library only.
-Usage: python3 scripts/full-route-test.py <APP_URL> <OWNER_PIN>
+Usage: python3 scripts/full-route-test.py <APP_URL>
+Signs in to the shared DEMO shop (and creates one throw-away test account to check data separation).
 Creates SYNTHETIC orders, edits a product/alias/retailer (and puts them back), approves, packs, delivers, cancels."""
 import json, sys, time, urllib.request, urllib.parse, uuid
 
-URL, PIN = sys.argv[1].rstrip('/'), sys.argv[2]
+URL = sys.argv[1].rstrip('/')
+TOKEN = ''
 fails, passes = 0, 0
 
 def call(method, path, body=None, form=None, raw=None, ctype=None, pin=True, want_bytes=False):
-    headers = {'X-Owner-Pin': PIN} if pin else {}
+    headers = {'Authorization': 'Bearer ' + TOKEN} if pin and TOKEN else {}
     data = None
     if body is not None: data = json.dumps(body).encode(); headers['Content-Type'] = 'application/json'
     elif form is not None: data = urllib.parse.urlencode(form).encode(); headers['Content-Type'] = 'application/x-www-form-urlencoded'
@@ -43,13 +45,29 @@ c, b, ct = call('GET', '/app.js', pin=False, want_bytes=True); check(c == 200 an
 c, b, ct = call('GET', '/styles.css', pin=False, want_bytes=True); check(c == 200 and 'css' in ct, 'GET /styles.css')
 c, html = call('GET', '/some/deep/link', pin=False); check(c == 200 and 'Awaaz Order' in html, 'SPA fallback for unknown paths')
 c, h = call('GET', '/healthz', pin=False); check(c == 200 and h.get('ok'), 'GET /healthz')
-c, cfg = call('GET', '/api/config', pin=False); check(c == 200 and 'pinRequired' in cfg, f"GET /api/config (store={cfg.get('store')}, runtime={cfg.get('runtime')}, bedrock={cfg.get('bedrock')}, s3={cfg.get('s3')})")
-if cfg.get('pinRequired'):
-    c, _ = call('GET', '/api/orders', pin=False); check(c == 401, 'GET /api/orders without PIN -> 401')
-    c, _ = call('GET', '/api/products', pin=False); check(c == 401, 'GET /api/products without PIN -> 401')
-    saved = PIN; PIN = 'wrong-pin'
-    c, _ = call('GET', '/api/stats'); check(c == 401, 'wrong PIN -> 401')
-    PIN = saved
+c, cfg = call('GET', '/api/config', pin=False); check(c == 200 and cfg.get('authRequired'), f"GET /api/config (store={cfg.get('store')}, runtime={cfg.get('runtime')}, bedrock={cfg.get('bedrock')}, s3={cfg.get('s3')})")
+c, _ = call('GET', '/api/orders', pin=False); check(c == 401, 'GET /api/orders without sign-in -> 401')
+c, _ = call('GET', '/api/products', pin=False); check(c == 401, 'GET /api/products without sign-in -> 401')
+TOKEN = 'bad.token'; c, _ = call('GET', '/api/stats'); check(c == 401, 'forged token -> 401')
+TOKEN = ''
+c, d = call('POST', '/api/auth/demo', {}, pin=False); check(c == 200 and d.get('token') and d['user']['demo'], 'POST /api/auth/demo (demo account, no password)')
+DEMO = d['token']
+login = '0300' + str(uuid.uuid4().int)[:7]
+c, d = call('POST', '/api/auth/signup', {'name': 'Route Test', 'business': 'Route Test Traders', 'login': login, 'password': 'test-pass-1'}, pin=False)
+check(c == 200 and d.get('token') and d['user']['business'] == 'Route Test Traders', f"POST /api/auth/signup ({d.get('user', {}).get('login')})")
+c, d2 = call('POST', '/api/auth/signup', {'name': 'Route Test', 'business': 'Other Traders', 'login': login, 'password': 'test-pass-1'}, pin=False); check(c == 409, 'duplicate sign-up -> 409')
+c, _ = call('POST', '/api/auth/signup', {'name': 'A', 'business': '', 'login': 'nope', 'password': '1'}, pin=False); check(c == 400, 'invalid sign-up -> 400')
+c, _ = call('POST', '/api/auth/signin', {'login': login, 'password': 'wrong-pass'}, pin=False); check(c == 401, 'sign-in with wrong password -> 401')
+c, d = call('POST', '/api/auth/signin', {'login': login, 'password': 'test-pass-1'}, pin=False); check(c == 200 and d.get('token'), 'POST /api/auth/signin')
+TOKEN = d['token']
+c, m = call('GET', '/api/me'); check(c == 200 and m['business'] == 'Route Test Traders' and not m['demo'], 'GET /api/me (own shop)')
+c, own = call('GET', '/api/orders?history=1'); _, prods = call('GET', '/api/products')
+check(c == 200 and len(own) == 0 and len(prods) >= 40, f'new shop: own empty order book + starter catalog ({len(prods)} products)')
+c, mine = call('POST', '/api/orders/text', {'phone': '+923000000101', 'text': 'aik peti olpers'}); mine = settle(mine)
+TOKEN = DEMO
+_, dmine = call('GET', f"/api/orders/{mine['id']}")
+check(not (isinstance(dmine, dict) and dmine.get('order', {}).get('text') == 'aik peti olpers'), "demo shop cannot see the new account's order")
+c, m = call('GET', '/api/me'); check(c == 200 and m['demo'], 'GET /api/me (demo)')
 
 # ---- catalog
 c, products = call('GET', '/api/products'); check(c == 200 and len(products) >= 40, f'GET /api/products ({len(products)} products)')
@@ -114,7 +132,7 @@ body = (f'--{b}\r\nContent-Disposition: form-data; name="phone"\r\n\r\n+92300000
         f'--{b}\r\nContent-Disposition: form-data; name="audio"; filename="voice.ogg"\r\nContent-Type: audio/ogg\r\n\r\n').encode() + audio + f'\r\n--{b}--\r\n'.encode()
 c, va = call('POST', '/api/orders/audio', raw=body, ctype=f'multipart/form-data; boundary={b}'); va = settle(va)
 check(c == 200 and va.get('audio') and len(va.get('lines', [])) == 2, f"POST /api/orders/audio (Urdu speech text -> {len(va.get('lines', []))} lines, audio {va.get('audio', {}).get('key')})")
-c, got, ct = call('GET', f"/api/orders/{va['id']}/audio", want_bytes=True); check(c == 200 and got == audio and 'audio' in ct, 'GET /api/orders/:id/audio returns the exact recording')
+c, got, ct = call('GET', f"/api/orders/{va['id']}/audio?t={TOKEN}", pin=False, want_bytes=True); check(c == 200 and got == audio and 'audio' in ct, 'GET /api/orders/:id/audio returns the exact recording')
 body2 = (f'--{b}\r\nContent-Disposition: form-data; name="phone"\r\n\r\n+923000000106\r\n--{b}\r\nContent-Disposition: form-data; name="audio"; filename="v.ogg"\r\nContent-Type: audio/ogg\r\n\r\n').encode() + audio + f'\r\n--{b}--\r\n'.encode()
 c, vn = call('POST', '/api/orders/audio', raw=body2, ctype=f'multipart/form-data; boundary={b}'); vn = settle(vn)
 check(c == 200 and vn['state'] == 'needs_review' and vn.get('error'), 'voice note without transcript waits for the owner to type it')

@@ -127,9 +127,17 @@ aws cloudformation describe-stacks --stack-name awaaz-order --query "Stacks[0].O
 ```
 Wait about 3 minutes after the stack finishes, then open `AppUrl` and enter your PIN. Paste `WhatsAppWebhookUrl` into the Twilio sandbox. Enable Bedrock model access in that region first. Browsers only allow microphone recording on https or localhost, so record from a local run or a cloudflared https tunnel; WhatsApp voice notes work fine over http.
 
-## Owner PIN
+## Accounts, demo and languages
 
-Set `OWNER_PIN` in `.env` (or the CloudFormation parameter) whenever the app is on a public URL. Every dashboard API call then needs the PIN, and the browser asks for it once. The Twilio webhook stays open and can be locked further with `VALIDATE_TWILIO_SIGNATURE=true`.
+- **Intro:** the app opens with the logo, then asks for **اردو / Urdu** or **English**. The whole dashboard switches, and Urdu is right-to-left. The language toggle stays in the top bar.
+- **Try demo:** visitors get the shared **demo shop** with sample data (5 weeks of history, reminders, udhaar) and no password.
+- **Sign up / Sign in:** with an email or Pakistani mobile number (03xx…) and a password. Each account is its **own shop with separate data**. DynamoDB keys are prefixed per account, and the demo shop uses the original keys. A new shop starts with a sample catalog and sample retailers it can edit.
+- **Security:** passwords are hashed with scrypt, sessions use HMAC-signed tokens (7 days, demo 1 day), repeated wrong passwords are slowed down, and every API call checks the token.
+- WhatsApp webhook messages go to the demo shop by default (`WEBHOOK_TENANT` env to change).
+
+## Owner PIN (older versions)
+
+Replaced by accounts. The `OwnerPin` CloudFormation parameter is still required by the template but is no longer used for sign-in. The Twilio webhook stays open and can be locked further with `VALIDATE_TWILIO_SIGNATURE=true`.
 
 ## Deploy on EC2 by hand
 
