@@ -80,6 +80,15 @@ const srcIcon = src => src === 'whatsapp'
   ? '<span class="src" title="WhatsApp"><svg viewBox="0 0 24 24" fill="#25d366"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>WhatsApp</span>'
   : src === 'web-audio' ? `<span class="src">🎙 ${t('Web voice')}</span>` : `<span class="src">⌨ ${t('Typed')}</span>`;
 
+// WhatsApp click-to-chat: opens the owner's own WhatsApp (app on phone, WhatsApp Web on computer) with the message typed in.
+const waLink = (phone, text = '') => `https://wa.me/${String(phone || '').replace(/\D/g, '')}${text ? '?text=' + encodeURIComponent(text) : ''}`;
+const WA_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.3 14.2c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.5-3.9-4.7-4.1-.1-.2-1.1-1.5-1.1-2.8s.7-2 .9-2.3c.3-.3.6-.3.7-.3h.6c.2 0 .4 0 .6.5l.8 2c.1.2.1.3 0 .5l-.4.6-.4.4c-.1.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.3 2.4 1.5.3.1.5.1.6-.1l.9-1.1c.2-.3.4-.2.6-.1l1.9.9c.3.1.5.2.5.3.1.2.1.7-.1 1.3z"/></svg>';
+const waButton = (phone, text, attrs = '') => `<a class="btn wa-btn" href="${esc(waLink(phone, text))}" target="_blank" rel="noopener" ${attrs}>${WA_ICON}<span>${t('Send on WhatsApp')}</span></a>`;
+function openWhatsApp(phone, text) {
+  const w = window.open(waLink(phone, text), '_blank'); // no 'noopener' flag: with it, open() always returns null
+  if (w) { try { w.opener = null; } catch {} } else confirmDialog(t('Open WhatsApp'), `<p class="small">${t('Your browser blocked the new tab. Tap the button to open WhatsApp.')}</p>${waButton(phone, text)}`, t('Close'));
+}
+
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 async function loadRefs() {
   [products, retailers, me] = await Promise.all([api('/api/products'), api('/api/retailers'), api('/api/me')]);
@@ -375,13 +384,13 @@ function reviewHtml() {
     <button class="btn small" id="addLine">${t('+ Add item')}</button>
     ${rv.order.notes ? `<div class="card" style="margin-top:12px"><b>${t('Note')}:</b> ${esc(rv.order.notes)}</div>` : ''}
     <h2>${t('Message to the customer')}</h2>
-    <div class="wa"><div class="wa-head">→ ${esc(rv.order.shopName)} · <span dir="ltr">${esc(rv.order.retailerPhone)}</span> · ${t(rv.order.source === 'whatsapp' && cfg.twilio ? 'via WhatsApp' : 'simulated (not sent)')}</div>
+    <div class="wa"><div class="wa-head">→ ${esc(rv.order.shopName)} · <span dir="ltr">${esc(rv.order.retailerPhone)}</span> · ${t(rv.order.source === 'whatsapp' && cfg.twilio ? 'via WhatsApp' : 'you send it from your WhatsApp after approving')}</div>
       <div class="wa-bubble" id="msg" dir="ltr">…</div></div>
     <div class="sticky-actions">
       <ul class="blockers" id="blockers"></ul>
       <div class="spread card" style="margin:0">
         <div><div class="small muted">${t('Total')}</div><div class="total" id="total">…</div></div>
-        <button class="btn primary" id="approve" disabled>${t('Approve & send ✓')}</button>
+        <button class="btn primary" id="approve" disabled>${t('Approve ✓')}</button>
       </div>
     </div>`;
 }
@@ -397,7 +406,8 @@ function finalHtml() {
       <tfoot><tr><th colspan="2">${t('Total')}</th><th class="num">${rs(o.total)}</th></tr></tfoot>
     </table>
     ${o.metrics ? `<p class="small muted">${t('Approved {m} min after it arrived · {e} of {p} lines edited · {a} nicknames learned', { m: o.metrics.minutesToApprove, e: o.metrics.linesEdited, p: o.metrics.linesParsed, a: o.metrics.aliasesLearned })}</p>` : ''}</div>
-    ${conf ? `<h2>${t('Confirmation')}</h2><div class="wa"><div class="wa-head">${conf.simulated ? t('Simulated') : conf.error ? t('Send failed') + ': ' + esc(conf.error) : t('Sent via WhatsApp') + ' · ' + esc(conf.sid || '')} · ${ago(conf.at)}</div><div class="wa-bubble" dir="ltr">${esc(conf.body)}</div></div>` : ''}
+    ${conf ? `<h2>${t('Confirmation')}</h2><div class="wa"><div class="wa-head">${conf.sid ? t('Sent via WhatsApp') + ' · ' + esc(conf.sid) : conf.waOpenedAt ? t('Opened in your WhatsApp') + ' · ' + ago(conf.waOpenedAt) : conf.error && !conf.simulated ? t('Send failed') + ': ' + esc(conf.error) : t('Not sent yet: send it from your WhatsApp')} · <span dir="ltr">${esc(o.retailerPhone)}</span></div><div class="wa-bubble" dir="ltr">${esc(conf.body)}</div>
+      <div class="row" style="margin-top:10px">${waButton(o.retailerPhone, conf.body, `data-wa-order="${esc(o.id)}"`)}</div></div>` : ''}
     <div class="row no-print" style="margin-top:12px">
       ${next.map(s => `<button class="btn ${s === 'delivered' ? 'primary' : ''}" data-status="${s}">${t(s === 'packed' ? 'Mark packed' : 'Mark delivered')}</button>`).join('')}
       ${!['delivered', 'cancelled'].includes(o.state) ? `<button class="btn danger" data-status="cancelled">${t('Cancel order')}</button>` : ''}
@@ -478,15 +488,16 @@ async function approveFlow() {
   const pv = rv.preview; if (!pv) return;
   const viaWa = rv.order.source === 'whatsapp' && cfg.twilio;
   const ok = await confirmDialog(t('Approve and send?'),
-    `<p class="small">${t('This message goes to')} <b>${esc(rv.order.shopName)}</b> (<span dir="ltr">${esc(rv.order.retailerPhone)}</span>) — ${t(viaWa ? 'via WhatsApp' : 'simulated (not sent)')}. ${t('Stock will be reserved.')}</p>
+    `<p class="small">${t('This message goes to')} <b>${esc(rv.order.shopName)}</b> (<span dir="ltr">${esc(rv.order.retailerPhone)}</span>) — ${t(viaWa ? 'via WhatsApp' : 'After approving, tap “Send on WhatsApp” to send it from your own WhatsApp.')} ${t('Stock will be reserved.')}</p>
      <div class="wa"><div class="wa-bubble" dir="ltr">${esc(pv.message)}</div></div>`, t(viaWa ? 'Approve & send' : 'Approve'));
   if (!ok) return;
   $('#approve').disabled = true;
   try {
     const res = await api(`/api/orders/${encodeURIComponent(rv.order.id)}/approve`, { method: 'POST', body: { lines: rv.lines } });
     await refreshProducts();
-    toast(res.learned?.length ? `${t('Approved ✓')} · ${t('New nicknames learned')}: ${res.learned.map(a => a.text).join(', ')}` : t('Approved ✓'), 4000);
+    toast(res.learned?.length ? `${t('Approved ✓')} · ${t('New nicknames learned')}: ${res.learned.map(a => a.text).join(', ')}` : `${t('Approved ✓')} · ${t('Now tap Send on WhatsApp')}`, 5000);
     await renderOrder(rv.order.id);
+    $('[data-wa-order]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   } catch (e) { toast(e.message, 4000); $('#approve').disabled = false; }
 }
 
@@ -649,13 +660,52 @@ async function renderPicklist(routeName) {
 }
 
 // ---------------- catalog ----------------
+const UNIT_OPTS = ['pack', 'bottle', 'tin', 'bag', 'pouch', 'bar', 'box', 'kg', 'litre', 'pc'];
+function productForm(p = {}) {
+  return `
+    <label class="field" for="pName">${t('Product name')} *</label><input type="text" id="pName" dir="ltr" value="${esc(p.name || '')}" placeholder="e.g. Tapal Danedar 950g" required>
+    <div class="row" style="align-items:flex-end">
+      <div style="flex:1;min-width:120px"><label class="field" for="pBrand">${t('Brand')}</label><input type="text" id="pBrand" dir="ltr" value="${esc(p.brand || '')}"></div>
+      <div style="flex:1;min-width:120px"><label class="field" for="pUnit">${t('Sold as (one piece)')}</label><select id="pUnit">${UNIT_OPTS.map(u => `<option ${u === (p.unit || 'pack') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+    </div>
+    <div class="row" style="align-items:flex-end">
+      <div style="flex:1;min-width:100px"><label class="field" for="pPrice">${t('Price per piece (Rs)')} *</label><input type="number" id="pPrice" min="0" inputmode="numeric" value="${p.price ?? ''}"></div>
+      <div style="flex:1;min-width:100px"><label class="field" for="pCarton">${t('Pieces in a peti/carton')}</label><input type="number" id="pCarton" min="1" inputmode="numeric" value="${p.cartonSize ?? 12}"></div>
+      <div style="flex:1;min-width:100px"><label class="field" for="pStock">${t('Stock (pieces)')}</label><input type="number" id="pStock" min="0" inputmode="numeric" value="${p.stock ?? 0}"></div>
+    </div>
+    <label class="field" for="pSize">${t('Size in kg or litre (optional)')}</label><input type="number" id="pSize" min="0" step="0.05" value="${p.sizeKg ?? ''}" placeholder="e.g. 5">
+    <label class="field" for="pKeys">${t('Other names customers use (comma separated)')}</label><input type="text" id="pKeys" dir="auto" value="${esc((p.keywords || []).join(', '))}" placeholder="e.g. tapal, danedar, chai patti">`;
+}
+const readProductForm = () => ({ name: $('#pName').value.trim(), brand: $('#pBrand').value.trim(), unit: $('#pUnit').value, price: $('#pPrice').value, cartonSize: $('#pCarton').value, stock: $('#pStock').value, sizeKg: $('#pSize').value || 0, keywords: $('#pKeys').value });
+async function productDialog(p) {
+  if (!await confirmDialog(t(p ? 'Edit product' : 'Add product'), productForm(p), t('Save'))) return false;
+  const body = readProductForm();
+  if (body.name.length < 2) { toast(t('Product name is needed')); return false; }
+  if (body.price === '') { toast(t('Price is needed')); return false; }
+  try {
+    await api(p ? `/api/products/${encodeURIComponent(p.id)}` : '/api/products', { method: p ? 'PATCH' : 'POST', body });
+    toast(t(p ? 'Product saved' : 'Product added')); return true;
+  } catch (e) { toast(e.message, 4000); return false; }
+}
+let catalogQuery = '';
 async function renderCatalog() {
   await refreshProducts();
   const aliases = await api('/api/aliases');
   const learned = aliases.filter(a => a.addedBy !== 'seed');
+  const low = products.filter(p => p.stock < p.cartonSize).length;
   app.innerHTML = `
     <h1>${t('Catalog')}</h1>
     <p class="sub">${t('Products, stock and the names customers use for them. Every correction teaches a new name.')}</p>
+    <div class="spread" style="margin-top:6px"><h2 style="margin:0">${t('Products')} (${products.length})${low ? ` · <span style="color:var(--red)">${low} ${t('low stock')}</span>` : ''}</h2>
+      <button class="btn primary small" id="addProduct">+ ${t('Add product')}</button></div>
+    <input type="search" id="catSearch" dir="auto" placeholder="${t('Search products…')}" value="${esc(catalogQuery)}" style="margin:10px 0">
+    <div class="card table-wrap"><table>
+      <thead><tr><th>${t('Product')}</th><th class="num">${t('Price')}</th><th class="num">${t('Carton')}</th><th class="num">${t('Stock')}</th><th></th></tr></thead>
+      <tbody id="prodRows">${products.map(p => `<tr data-row="${esc(p.id)}" data-q="${esc((p.name + ' ' + (p.brand || '') + ' ' + (p.keywords || []).join(' ')).toLowerCase())}"><td dir="ltr">${esc(p.name)}<div class="small muted">${esc(p.id)} · ${esc((p.keywords || []).join(', '))}</div></td>
+        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.price}" data-price-id="${esc(p.id)}" aria-label="Price ${esc(p.name)}"><div class="small muted">/${esc(p.unit)}</div></td><td class="num">${p.cartonSize}</td>
+        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.stock}" data-stock-id="${esc(p.id)}" aria-label="Stock ${esc(p.name)}" ${p.stock < p.cartonSize ? 'style="border-color:var(--red)"' : ''}></td>
+        <td class="num" style="white-space:nowrap"><button class="btn small ghost" data-edit="${esc(p.id)}" aria-label="${t('Edit')} ${esc(p.name)}">✎</button><button class="btn small ghost" data-delp="${esc(p.id)}" aria-label="${t('Delete')} ${esc(p.name)}">🗑</button></td></tr>`).join('')}</tbody>
+    </table></div>
     <h2>${t('Nicknames')} (${aliases.length}) · ${learned.length} ${t('learned')}</h2>
     <div class="card">
       <div class="row" style="align-items:stretch">
@@ -669,14 +719,18 @@ async function renderCatalog() {
           <td class="small muted">${a.addedBy === 'seed' ? t('seed') : `${t('learned')}${a.fromOrder ? ' · ' + esc(a.fromOrder) : ''}`}</td>
           <td><button class="btn small ghost" data-del="${esc(a.text)}" aria-label="Delete">×</button></td></tr>`).join('')}</tbody>
       </table></div>
-    </div>
-    <h2>${t('Products')} (${products.length})</h2>
-    <div class="card table-wrap"><table>
-      <thead><tr><th>${t('Product')}</th><th class="num">${t('Price')}</th><th class="num">${t('Carton')}</th><th class="num">${t('Stock')}</th></tr></thead>
-      <tbody>${products.map(p => `<tr><td dir="ltr">${esc(p.name)}<div class="small muted">${esc(p.id)} · ${esc((p.keywords || []).join(', '))}</div></td>
-        <td class="num">${rs(p.price)}<div class="small muted">/${esc(p.unit)}</div></td><td class="num">${p.cartonSize}</td>
-        <td class="num"><input class="stock-input mono" type="number" min="0" value="${p.stock}" data-stock-id="${p.id}" aria-label="Stock ${esc(p.name)}" ${p.stock < p.cartonSize ? 'style="border-color:var(--red)"' : ''}></td></tr>`).join('')}</tbody>
-    </table></div>`;
+    </div>`;
+  const filter = () => { const q = catalogQuery.trim().toLowerCase(); $$('[data-row]').forEach(r => { r.hidden = q && !r.dataset.q.includes(q); }); };
+  filter();
+  $('#catSearch').addEventListener('input', e => { catalogQuery = e.target.value; filter(); });
+  $('#addProduct').addEventListener('click', async () => { if (await productDialog()) renderCatalog(); });
+  $$('[data-edit]').forEach(b => b.addEventListener('click', async () => { if (await productDialog(productById[b.dataset.edit])) renderCatalog(); }));
+  $$('[data-delp]').forEach(b => b.addEventListener('click', async () => {
+    const p = productById[b.dataset.delp];
+    if (!await confirmDialog(t('Delete product?'), `<p><b dir="ltr">${esc(p.name)}</b></p><p class="small">${t('It will be removed from your catalog with its nicknames. Past orders keep their record.')}</p>`, t('Delete'))) return;
+    try { await api(`/api/products/${encodeURIComponent(p.id)}`, { method: 'DELETE' }); toast(t('Product deleted')); renderCatalog(); }
+    catch (e) { toast(e.message, 5000); }
+  }));
   $('#addAlias').addEventListener('click', async () => {
     const text = $('#aliasText').value.trim(), productId = $('#aliasProduct').value;
     if (!text || !productId) return toast(t('Name and product are both needed'));
@@ -684,6 +738,7 @@ async function renderCatalog() {
   });
   $$('[data-del]').forEach(b => b.addEventListener('click', async () => { await api(`/api/aliases/${encodeURIComponent(b.dataset.del)}`, { method: 'DELETE' }); toast(t('Nickname removed')); renderCatalog(); }));
   $$('[data-stock-id]').forEach(inp => inp.addEventListener('change', async () => { await api(`/api/products/${inp.dataset.stockId}`, { method: 'PATCH', body: { stock: Number(inp.value) } }); toast(t('Stock updated')); }));
+  $$('[data-price-id]').forEach(inp => inp.addEventListener('change', async () => { await api(`/api/products/${inp.dataset.priceId}`, { method: 'PATCH', body: { price: Number(inp.value) } }); await refreshProducts(); toast(t('Price updated')); }));
 }
 
 // ---------------- today ----------------
@@ -738,19 +793,24 @@ async function renderRetailer(phone) {
       <datalist id="routes"><option>Route A</option><option>Route B</option><option>Route C</option></datalist>
       <button class="btn primary small" id="saveR" style="margin-top:10px">${t('Save')}</button>
     </div>
-    <div class="row"><button class="btn small" id="payR">${t('Record payment')}</button></div>
+    <div class="row"><button class="btn small" id="payR">${t('Record payment')}</button> <a class="btn small wa-btn" href="${esc(waLink(r.phone))}" target="_blank" rel="noopener">${WA_ICON}<span>${t('Chat on WhatsApp')}</span></a></div>
     ${d.payments?.length ? `<h2>${t('Payments')}</h2><div class="card table-wrap"><table><thead><tr><th>${t('Date')}</th><th>${t('Method')}</th><th class="num">${t('Amount')}</th><th class="num">${t('Balance')}</th></tr></thead>
       <tbody>${d.payments.map(p => `<tr><td>${new Date(p.at).toLocaleDateString()}</td><td>${esc(p.method)}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</td><td class="num">${rs(p.amount)}</td><td class="num">${rs(p.balanceAfter)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <h2>${t('Orders')} (${d.orders.length})</h2>
     ${d.orders.map(o => `<a class="card order-card ${o.state}" href="#/order/${esc(o.id)}"><div class="spread"><b>${esc(o.id)}</b>${stateChip(o.state)}</div><div class="meta">${ago(o.createdAt)} · ${o.lines.length} ${t('items')}${o.total ? ' · ' + rs(o.total) : ''}</div></a>`).join('') || `<p class="muted">${t('No orders yet.')}</p>`}
     <h2>${t('WhatsApp messages')}</h2>
-    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? '🎙 ' + t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.simulated ? ' · ' + t('simulated') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
+    <div class="wa">${d.messages.map(m => `<div class="wa-bubble ${m.direction === 'in' ? 'in' : ''}" dir="auto" style="margin-bottom:8px">${esc(m.body || (m.media ? '🎙 ' + t('voice note') : ''))}<div class="small muted">${ago(m.at)}${m.sid ? ' · ' + t('Sent via WhatsApp') : m.direction === 'out' ? ' · ' + t('via WhatsApp button') : ''}</div></div>`).join('') || `<p class="small muted">${t('No messages.')}</p>`}</div>`;
   $('#payR').addEventListener('click', async () => { if (await paymentDialog(r.phone, r.shopName, r.udhaarBalance)) renderRetailer(phone); });
   $('#saveR').addEventListener('click', async () => {
     await api(`/api/retailers/${encodeURIComponent(phone)}`, { method: 'PATCH', body: { shopName: $('#rName').value, owner: $('#rOwner').value, route: $('#rRoute').value } });
     toast(t('Saved')); renderRetailer(phone);
   });
 }
+
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-wa-order]');
+  if (a) api(`/api/orders/${encodeURIComponent(a.dataset.waOrder)}/whatsapp`, { method: 'POST' }).catch(() => {});
+});
 
 // ---------------- reminders ----------------
 async function updateGrowthBadge() {
@@ -764,12 +824,14 @@ async function updateGrowthBadge() {
 async function editAndSend(type, item) {
   const viaWa = cfg.twilio;
   const ok = await confirmDialog(t(type === 'reorder' ? 'Reorder message' : 'Balance reminder'),
-    `<p class="small">${t('This goes to')} <b>${esc(item.shopName)}</b> (<span dir="ltr">${esc(item.phone)}</span>) — ${t(viaWa ? 'via WhatsApp' : 'simulated (not sent)')}. ${t('You can edit the message.')}</p>
-     <textarea id="remBody" dir="ltr" style="min-height:220px">${esc(item.body)}</textarea>`, t(viaWa ? 'Approve & send' : 'Approve'));
+    `<p class="small">${t('This goes to')} <b>${esc(item.shopName)}</b> (<span dir="ltr">${esc(item.phone)}</span>) — ${t(viaWa ? 'via WhatsApp' : 'It opens in your WhatsApp, ready to send.')} ${t('You can edit the message.')}</p>
+     <textarea id="remBody" dir="ltr" style="min-height:220px">${esc(item.body)}</textarea>`, t(viaWa ? 'Approve & send' : 'Open in WhatsApp'));
   if (!ok) return false;
+  const body = $('#remBody').value;
+  if (!viaWa) openWhatsApp(item.phone, body);
   try {
-    const r = await api('/api/reminders/send', { method: 'POST', body: { type, phone: item.phone, body: $('#remBody').value } });
-    toast(t(r.simulated ? 'Approved · simulated send (Twilio off)' : 'Sent on WhatsApp ✓'));
+    const r = await api('/api/reminders/send', { method: 'POST', body: { type, phone: item.phone, body, channel: viaWa ? 'twilio' : 'wa-link' } });
+    toast(t(r.simulated ? 'Opened in WhatsApp · marked as reminded' : 'Sent on WhatsApp ✓'));
     updateGrowthBadge();
     return true;
   } catch (e) { toast(e.message, 4000); return false; }

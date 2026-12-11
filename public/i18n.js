@@ -1,5 +1,21 @@
 // Urdu / English strings for the dashboard. Keys are the English text.
 export const UR = {
+  // whatsapp + catalog editing
+  'Send on WhatsApp': 'واٹس ایپ پر بھیجیں', 'Chat on WhatsApp': 'واٹس ایپ پر بات کریں', 'Open WhatsApp': 'واٹس ایپ کھولیں', 'Open in WhatsApp': 'واٹس ایپ میں کھولیں', 'Close': 'بند کریں',
+  'Your browser blocked the new tab. Tap the button to open WhatsApp.': 'براؤزر نے نیا ٹیب روک دیا۔ واٹس ایپ کھولنے کے لیے بٹن دبائیں۔',
+  'you send it from your WhatsApp after approving': 'منظوری کے بعد آپ اپنے واٹس ایپ سے بھیجیں گے',
+  'After approving, tap “Send on WhatsApp” to send it from your own WhatsApp.': 'منظوری کے بعد ”واٹس ایپ پر بھیجیں“ دبا کر اپنے واٹس ایپ سے بھیجیں۔',
+  'Approve ✓': 'منظور کریں ✓', 'Now tap Send on WhatsApp': 'اب واٹس ایپ پر بھیجیں دبائیں',
+  'Opened in your WhatsApp': 'آپ کے واٹس ایپ میں کھولا گیا', 'Not sent yet: send it from your WhatsApp': 'ابھی نہیں بھیجا: اپنے واٹس ایپ سے بھیجیں',
+  'It opens in your WhatsApp, ready to send.': 'یہ آپ کے واٹس ایپ میں تیار کھلے گا۔', 'Opened in WhatsApp · marked as reminded': 'واٹس ایپ میں کھل گیا · یاد دہانی درج',
+  'via WhatsApp button': 'واٹس ایپ بٹن سے',
+  'Add product': 'پروڈکٹ شامل کریں', 'Edit product': 'پروڈکٹ میں تبدیلی', 'Product name': 'پروڈکٹ کا نام', 'Brand': 'برانڈ', 'Sold as (one piece)': 'ایک پیس کی قسم',
+  'Price per piece (Rs)': 'فی پیس قیمت (روپے)', 'Pieces in a peti/carton': 'ایک پیٹی/کارٹن میں پیس', 'Stock (pieces)': 'اسٹاک (پیس)',
+  'Size in kg or litre (optional)': 'سائز کلو یا لیٹر میں (اختیاری)', 'Other names customers use (comma separated)': 'گاہک جو دوسرے نام لیتے ہیں (کوما سے الگ)',
+  'Product name is needed': 'پروڈکٹ کا نام ضروری ہے', 'Price is needed': 'قیمت ضروری ہے', 'Product saved': 'پروڈکٹ محفوظ', 'Product added': 'پروڈکٹ شامل ہو گئی',
+  'Delete product?': 'پروڈکٹ حذف کریں؟', 'It will be removed from your catalog with its nicknames. Past orders keep their record.': 'یہ اپنے ناموں سمیت کیٹلاگ سے ہٹ جائے گی۔ پرانے آرڈرز کا ریکارڈ رہے گا۔',
+  'Delete': 'حذف کریں', 'Edit': 'تبدیل کریں', 'Product deleted': 'پروڈکٹ حذف ہو گئی', 'Price updated': 'قیمت اپ ڈیٹ', 'Search products…': 'پروڈکٹ تلاش کریں…', 'low stock': 'کم اسٹاک',
+
   // shell
   'Inbox': 'ان باکس', 'New order': 'نیا آرڈر', 'Pick list': 'پِک لسٹ', 'Reminders': 'یاد دہانی', 'Catalog': 'کیٹلاگ', 'Today': 'آج',
   'SYNTHETIC DATA: all shops, phone numbers, prices and stock are made up for this demo.': 'فرضی ڈیٹا: تمام دکانیں، نمبر، قیمتیں اور اسٹاک صرف ڈیمو کے لیے ہیں۔',

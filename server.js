@@ -61,11 +61,64 @@ app.post('/api/auth/demo', wrap(async (req, res) => res.json(await demoSession()
 app.get('/api/me', wrap(async (req, res) => res.json({ name: req.session.n, login: req.session.a, business: await businessName(), demo: req.session.t === DEMO_TENANT })));
 
 app.get('/api/products', wrap(async (req, res) => res.json((await store.all('products')).sort((a, b) => a.name.localeCompare(b.name)))));
+const UNITS = ['pack', 'bottle', 'tin', 'bag', 'pouch', 'bar', 'box', 'kg', 'litre', 'pc'];
+function productFields(body, p) {
+  if (body.name !== undefined) {
+    const name = String(body.name).trim().slice(0, 80);
+    if (name.length < 2) throw Object.assign(new Error('Product name is too short'), { status: 400 });
+    p.name = name;
+  }
+  if (body.brand !== undefined) p.brand = String(body.brand).trim().slice(0, 40);
+  if (body.unit !== undefined) {
+    if (!UNITS.includes(body.unit)) throw Object.assign(new Error('Unknown unit'), { status: 400 });
+    p.unit = body.unit;
+  }
+  for (const k of ['price', 'stock']) if (body[k] !== undefined) p[k] = Math.max(0, Math.round(Number(body[k]) || 0));
+  if (body.cartonSize !== undefined) p.cartonSize = Math.max(1, Math.round(Number(body.cartonSize) || 1));
+  if (body.sizeKg !== undefined) { const v = Number(body.sizeKg); if (v > 0) p.sizeKg = v; else delete p.sizeKg; }
+  if (body.keywords !== undefined) {
+    const list = Array.isArray(body.keywords) ? body.keywords : String(body.keywords).split(',');
+    p.keywords = [...new Set(list.map(k => normalizeText(String(k))).filter(Boolean))].slice(0, 20);
+  }
+  return p;
+}
+app.post('/api/products', wrap(async (req, res) => {
+  const all = await store.all('products');
+  const num = all.reduce((m, x) => Math.max(m, Number(String(x.id).replace(/\D/g, '')) || 0), 0) + 1;
+  const p = productFields(req.body || {}, { id: 'P' + String(num).padStart(3, '0'), unit: 'pack', cartonSize: 1, price: 0, stock: 0, keywords: [] });
+  if (!p.name) return res.status(400).json({ error: 'Product name is needed' });
+  if (all.some(x => x.name.toLowerCase() === p.name.toLowerCase())) return res.status(400).json({ error: 'A product with this name already exists' });
+  if (!p.keywords.length) p.keywords = [...new Set(normalizeText(p.name).split(' ').filter(w => w.length > 2 && !/^\d/.test(w)))];
+  if (!p.brand) p.brand = p.name.split(' ')[0];
+  p.addedAt = new Date().toISOString();
+  await audit('catalog', 'product_added', 'owner', { productId: p.id, name: p.name });
+  res.status(201).json(await store.put('products', p));
+}));
 app.patch('/api/products/:id', wrap(async (req, res) => {
   const p = await store.get('products', req.params.id);
   if (!p) return res.status(404).json({ error: 'Not found' });
-  for (const k of ['price', 'stock', 'cartonSize']) if (req.body[k] !== undefined) p[k] = Math.max(0, Number(req.body[k]) || 0);
+  const before = { name: p.name, price: p.price };
+  productFields(req.body || {}, p);
+  if (before.price !== p.price || before.name !== p.name) await audit('catalog', 'product_edited', 'owner', { productId: p.id, name: p.name, from: before, price: p.price });
   res.json(await store.put('products', p));
+}));
+app.delete('/api/products/:id', wrap(async (req, res) => {
+  const p = await store.get('products', req.params.id);
+  if (!p) return res.status(404).json({ error: 'Not found' });
+  const open = (await store.all('orders')).filter(o => ['received', 'transcribing', 'parsed', 'needs_review', 'approved', 'confirmed', 'packed'].includes(o.state) && (o.lines || []).some(l => l.productId === p.id));
+  if (open.length) return res.status(409).json({ error: `Used in open order ${open.map(o => o.id).slice(0, 3).join(', ')}. Finish or cancel it first, or set stock to 0.` });
+  await store.del('products', p.id);
+  for (const a of await store.all('aliases')) if (a.productId === p.id) await store.del('aliases', a.text);
+  await audit('catalog', 'product_deleted', 'owner', { productId: p.id, name: p.name });
+  res.json({ ok: true });
+}));
+app.post('/api/orders/:id/whatsapp', wrap(async (req, res) => {
+  const o = await store.get('orders', req.params.id);
+  if (!o?.confirmation) return res.status(404).json({ error: 'No confirmation message for this order' });
+  o.confirmation.waOpenedAt = new Date().toISOString();
+  await store.put('orders', o);
+  await audit(o.id, 'whatsapp_opened', 'owner', { phone: o.retailerPhone });
+  res.json({ ok: true });
 }));
 app.get('/api/aliases', wrap(async (req, res) => res.json((await store.all('aliases')).sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || '')))));
 app.post('/api/aliases', wrap(async (req, res) => {

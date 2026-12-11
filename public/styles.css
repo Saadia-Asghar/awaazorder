@@ -245,3 +245,8 @@ body.ur .tabbar a { font-size: 12px; }
 [dir="rtl"] .badge { left: auto; right: calc(50% + 6px); }
 @media (max-width: 560px) { .brand-ur { display: none; } .top-actions { width: 100%; justify-content: space-between; } }
 .splash[hidden], .demo-bar[hidden] { display: none !important; }
+
+/* WhatsApp click-to-chat buttons */
+.btn.wa-btn { background: #25d366; border-color: #1ebe5b; color: #fff; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.btn.wa-btn:hover { background: #1ebe5b; color: #fff; }
+tr[hidden] { display: none; }

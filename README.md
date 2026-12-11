@@ -56,7 +56,11 @@ npm run test:lambda       # Lambda handler with Function URL events (PIN, upload
 
 Synthetic voice notes for testing live in `samples/` (robot voice made with espeak-ng; regenerate them with `scripts/make-samples.sh`). Upload one on *Naya order → Audio file*. Real human voice notes give a better demo.
 
-Open **Naya order → Likh kar**, tap a sample and send it. Then review and approve it in the Inbox. Offline mode uses a local JSON store and simulates the WhatsApp send.
+Open **Naya order → Likh kar**, tap a sample and send it. Then review and approve it in the Inbox. Offline mode uses a local JSON store.
+
+**Sending on WhatsApp (no Twilio needed):** after an order is approved, a green **Send on WhatsApp** button opens the owner's own WhatsApp (app on phone, WhatsApp Web on computer) with the Urdu confirmation already typed; the owner presses send. Reminders work the same way, and each shop page has a **Chat on WhatsApp** button. Nothing is sent without the owner pressing send. Twilio (automatic inbound voice notes) is optional and planned for later.
+
+**Catalog:** owners can add, edit, search and delete products (name, unit, price, pieces per carton, stock, other names customers use). New products are understood in orders immediately.
 
 ## Turn on AWS
 
