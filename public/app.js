@@ -610,7 +610,7 @@ async function renderNew() {
   const modes = {
     voice: () => {
       body.innerHTML = `${!cfg.transcribe ? (SR ? `<div class="row small" style="margin-bottom:6px"><span class="muted">${t('Language')}:</span> ${langSelect('sttLang')}</div><p class="small muted" style="margin:0 0 6px">${t('Speech-to-text runs in this browser while you record; the audio is kept as proof.')}</p>` : `<div class="banner warn small">${t('This browser has no speech-to-text (use Chrome or Edge). You can still record and type what you hear on the review screen.')}</div>`) : ''}
-        <button class="rec" id="rec" aria-label="Record"><svg viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="rec" id="rec" aria-label="Record"><i class="icon-microphone" aria-hidden="true"></i></button>
         <p class="small muted" style="text-align:center" id="recHint">${t('Tap and speak, then tap again')}</p>
         <div class="transcript" id="liveText" dir="auto" hidden></div>
         <div id="recOut"></div>`;
