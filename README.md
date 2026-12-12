@@ -1,5 +1,7 @@
 # Awaaz Order
 
+**▶ Live app: https://lqlx5dxw3omdqb7lgrrcoeza7q0jkoja.lambda-url.ap-southeast-2.on.aws/**: open it, pick Urdu or English, and tap **Try demo** (no sign-up), or create your own shop. All demo data is made up.
+
 **Kiryana shops send Urdu/Punjabi WhatsApp voice notes to their wholesaler. Awaaz Order turns each one into a priced, stock-checked order that the owner approves in one tap. Only after that approval does the confirmation go back on WhatsApp.**
 
 AWSome Build Hackathon 1.0 (GIKI), theme *Karobar, Redefined*. Tracks: **01 Orders & Operations**, **02 Customers** and **03 Growth**.
